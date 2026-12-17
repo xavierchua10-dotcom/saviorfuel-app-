@@ -1,5 +1,5 @@
 // SaviorFuel - Copyright (c) 2026 Xavier Chua (Savior). All rights reserved.
-// Insights: today's balance, then weight, meal split, the week and top foods.
+// Insights: this week's averages and weight; meal split, week and top foods under More.
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -60,15 +60,8 @@ class _InsightsTabState extends State<InsightsTab> {
   @override
   Widget build(BuildContext context) {
     final g = store.goals;
-    final t = totalsFor(store.mealsForDay(todayKey()));
     final week = WeekData();
     final streak = store.streak(store.dayStats());
-    final imperial = store.appSettings['unit'] == 'imperial';
-    final unit = imperial ? 'lb' : 'kg';
-    double conv(num kg) => imperial ? kgToLb(kg) : kg.toDouble();
-    final series = store.weightSeries();
-    final weight = series.isEmpty ? '–' : '${tidyNum((conv(series.last.value) * 10).round() / 10)}';
-
     Widget balance(String name, double v, num goal, Color color) => Padding(
           padding: const EdgeInsets.only(top: 16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -82,14 +75,12 @@ class _InsightsTabState extends State<InsightsTab> {
           ]),
         );
 
-    Widget tile(String value, String note, {String? action, VoidCallback? onTap}) => Expanded(
+    Widget tile(String value, String note) => Expanded(
           child: AppCard(
             margin: EdgeInsets.zero,
-            onTap: onTap,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(value, style: osw(30)),
               Text(note, style: inter(13, color: pal.dim)),
-              if (action != null) Text(action, style: inter(13, color: pal.accent, w: FontWeight.w700)),
             ]),
           ),
         );
@@ -100,20 +91,21 @@ class _InsightsTabState extends State<InsightsTab> {
       AppCard(
         padding: const EdgeInsets.all(18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('Today\'s balance', style: osw(18)),
-          balance('Protein', t.protein, g['protein']!, pal.protein),
-          balance('Carbs', t.carbs, g['carbs']!, pal.carbs),
-          balance('Fat', t.fat, g['fat']!, pal.fat),
+          Text.rich(TextSpan(children: [TextSpan(text: 'This week ', style: osw(18)), TextSpan(text: 'average a day', style: inter(13, color: pal.dim))])),
+          balance('Protein', week.avg((x) => x.protein), g['protein']!, pal.protein),
+          balance('Carbs', week.avg((x) => x.carbs), g['carbs']!, pal.carbs),
+          balance('Fat', week.avg((x) => x.fat), g['fat']!, pal.fat),
         ]),
       ),
       IntrinsicHeight(
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          tile(commas(week.avg((x) => x.calories)), 'average kcal a day'),
+          tile(week.logged.isEmpty ? '–' : commas(week.avg((x) => x.calories)), 'average kcal a day'),
           const SizedBox(width: 12),
-          tile(series.isEmpty ? '–' : '$weight $unit', 'your weight', action: '+ Log weight', onTap: () => openWeightSheet(context)),
+          tile(week.logged.isEmpty ? '–' : '${week.onTarget} of ${week.logged.length}', 'days on goal'),
         ]),
       ),
       const SizedBox(height: 12),
+      _weightCard(context),
       if (store.meals.isNotEmpty)
         AppCard(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
@@ -126,9 +118,8 @@ class _InsightsTabState extends State<InsightsTab> {
       if (more && store.meals.isNotEmpty) ...[
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: Text('${week.onTarget} of ${week.logged.length} days on goal this week · best streak ${streak.best}', textAlign: TextAlign.center, style: inter(13, color: pal.dim)),
+          child: Text('Best streak ${streak.best} ${streak.best == 1 ? 'day' : 'days'}', textAlign: TextAlign.center, style: inter(13, color: pal.dim)),
         ),
-        _weightCard(context),
         if (week.logged.isNotEmpty) _mealSplitCard(week),
         _weekCard(week),
         _topFoods(),
@@ -151,7 +142,7 @@ class _InsightsTabState extends State<InsightsTab> {
               Text(note, style: inter(12, color: pal.dim)),
             ]),
           ),
-          TextButton(onPressed: () => openWeightSheet(context), child: Text(button, style: inter(13, color: pal.accent, w: FontWeight.w700))),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: pal.accent.withValues(alpha: 0.18), elevation: 0), onPressed: () => openWeightSheet(context), child: Text(button, style: inter(13, color: pal.accent, w: FontWeight.w700))),
         ]);
 
     if (all.isEmpty) return AppCard(child: head('–', 'Add your weight to see your trend.', '+ Add weight'));
