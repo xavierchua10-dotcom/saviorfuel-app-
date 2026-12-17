@@ -1,9 +1,8 @@
 // SaviorFuel - Copyright (c) 2026 Xavier Chua (Savior). All rights reserved.
-// Insights: the food pyramid, weight trend, meal split, the week and top foods.
+// Insights: today's balance, then weight, meal split, the week and top foods.
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 
 import 'foods.dart';
 import 'profile.dart';
@@ -56,85 +55,85 @@ class InsightsTab extends StatefulWidget {
 }
 
 class _InsightsTabState extends State<InsightsTab> {
-  bool weekSplit = false;
+  bool weekSplit = false, more = false;
 
   @override
   Widget build(BuildContext context) {
-    if (store.meals.isEmpty) {
-      return ListView(padding: const EdgeInsets.all(16), children: [
-        Text('Insights', style: osw(28)),
-        Padding(
-            padding: const EdgeInsets.all(30),
-            child: Text('Nothing to chart yet. Log a few meals and your trends will appear here.', textAlign: TextAlign.center, style: inter(14, color: pal.dim))),
-      ]);
-    }
     final g = store.goals;
-    final goal = g['calories']!;
-    final today = store.mealsForDay(todayKey());
-    final t = totalsFor(today);
+    final t = totalsFor(store.mealsForDay(todayKey()));
     final week = WeekData();
-    final map = store.dayStats();
-    final streak = store.streak(map);
-    final early = map.length < 3;
+    final streak = store.streak(store.dayStats());
+    final imperial = store.appSettings['unit'] == 'imperial';
+    final unit = imperial ? 'lb' : 'kg';
+    double conv(num kg) => imperial ? kgToLb(kg) : kg.toDouble();
+    final series = store.weightSeries();
+    final weight = series.isEmpty ? '–' : '${tidyNum((conv(series.last.value) * 10).round() / 10)}';
 
-    Widget stat(String v, String l, {bool accent = false}) => Expanded(
+    Widget balance(String name, double v, num goal, Color color) => Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Text('$name ${pctUncapped(v, goal)}%', style: inter(14, w: FontWeight.w600)),
+              const Spacer(),
+              Text('${v.round()} / ${goal.round()} g', style: inter(14, color: pal.dim)),
+            ]),
+            const SizedBox(height: 6),
+            bar(goal > 0 ? v / goal : 0, color, height: 12),
+          ]),
+        );
+
+    Widget tile(String value, String note, {String? action, VoidCallback? onTap}) => Expanded(
           child: AppCard(
-            margin: const EdgeInsets.symmetric(horizontal: 4),
-            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
-            child: Column(children: [
-              Text(v, style: osw(24, color: accent ? pal.accent : pal.text)),
-              Text(l, textAlign: TextAlign.center, style: inter(11, color: pal.dim)),
+            margin: EdgeInsets.zero,
+            onTap: onTap,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(value, style: osw(30)),
+              Text(note, style: inter(13, color: pal.dim)),
+              if (action != null) Text(action, style: inter(13, color: pal.accent, w: FontWeight.w700)),
             ]),
           ),
         );
 
-    return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 28), children: [
-      Row(children: [Expanded(child: Text('Today\'s balance', style: osw(24))), Text('Drag to spin', style: inter(12, color: pal.faint))]),
-      const SizedBox(height: 8),
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 24), children: [
+      Text('Insights', style: osw(30)),
+      const SizedBox(height: 10),
       AppCard(
-        padding: const EdgeInsets.fromLTRB(10, 6, 10, 16),
-        child: Column(children: [
-          Pyramid(
-            tags: [
-              FaceTag(0.44, 0.245, 0, 'Protein', t.protein, g['protein']!, 'g', pal.protein),
-              FaceTag(0.08, 0.47, 1, 'Carbs', t.carbs, g['carbs']!, 'g', pal.carbs),
-              FaceTag(0.26, 0.345, 2, 'Water', store.waterFor(todayKey()).toDouble(), g['water'] ?? 2500, 'ml', pal.water),
-              FaceTag(0.60, 0.145, 3, 'Fat', t.fat, g['fat']!, 'g', pal.fat),
-            ],
-          ),
-          Text.rich(TextSpan(children: [
-            TextSpan(text: commas(t.calories), style: osw(30)),
-            TextSpan(text: ' / ${commas(goal)} kcal', style: mono(13)),
-          ])),
-          Text(t.calories > goal ? '${commas(t.calories - goal)} over' : '${commas(goal - t.calories)} left', style: inter(13, color: t.calories > goal ? pal.danger : pal.accent, w: FontWeight.w700)),
-          const SizedBox(height: 10),
-          FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
-            for (final (l, v, gl, c) in [('Protein', t.protein, g['protein']!, pal.protein), ('Carbs', t.carbs, g['carbs']!, pal.carbs), ('Fat', t.fat, g['fat']!, pal.fat)])
-              Chip(
-                backgroundColor: pal.panel2,
-                side: BorderSide.none,
-                avatar: CircleAvatar(backgroundColor: c, radius: 5),
-                label: Text('$l ${pctUncapped(v, gl)}%', style: inter(12)),
-                labelPadding: const EdgeInsets.only(left: 2, right: 4),
-                visualDensity: VisualDensity.compact,
-              ),
-          ])),
+        padding: const EdgeInsets.all(18),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Today\'s balance', style: osw(18)),
+          balance('Protein', t.protein, g['protein']!, pal.protein),
+          balance('Carbs', t.carbs, g['carbs']!, pal.carbs),
+          balance('Fat', t.fat, g['fat']!, pal.fat),
         ]),
       ),
-      Row(children: [
-        stat(commas(week.avg((x) => x.calories)), 'kcal daily avg', accent: true),
-        stat(early ? '–' : '${week.onTarget} / ${week.logged.length}', 'days on goal'),
-        stat('${streak.current}', 'day streak'),
-      ]),
-      Padding(
-        padding: const EdgeInsets.only(top: 6, bottom: 12),
-        child: early ? Text('Days on goal appears after 3 days of logging.', textAlign: TextAlign.center, style: inter(12, color: pal.faint)) : null,
+      IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          tile(commas(week.avg((x) => x.calories)), 'average kcal a day'),
+          const SizedBox(width: 12),
+          tile(series.isEmpty ? '–' : '$weight $unit', 'your weight', action: '+ Log weight', onTap: () => openWeightSheet(context)),
+        ]),
       ),
-      _weightCard(context),
-      if (week.logged.isNotEmpty) _mealSplitCard(week),
-      _weekCard(week),
-      _topFoods(),
-      if (week.logged.isNotEmpty) PrimaryButton('Share my week', onTap: () => shareWeek()),
+      const SizedBox(height: 12),
+      if (store.meals.isNotEmpty)
+        AppCard(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          onTap: () => setState(() => more = !more),
+          child: Row(children: [
+            Expanded(child: Text('More details', style: osw(18))),
+            Icon(more ? Icons.expand_less : Icons.expand_more, color: pal.dim),
+          ]),
+        ),
+      if (more && store.meals.isNotEmpty) ...[
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text('${week.onTarget} of ${week.logged.length} days on goal this week · best streak ${streak.best}', textAlign: TextAlign.center, style: inter(13, color: pal.dim)),
+        ),
+        _weightCard(context),
+        if (week.logged.isNotEmpty) _mealSplitCard(week),
+        _weekCard(week),
+        _topFoods(),
+        if (week.logged.isNotEmpty) PrimaryButton('Share my week', onTap: () => shareWeek()),
+      ],
     ]);
   }
 
@@ -376,148 +375,4 @@ class _LinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LinePainter old) => true;
-}
-
-// ---- the 3D food pyramid ----
-class FaceTag {
-  final double y, r;
-  final int side;
-  final String name, unit;
-  final double value;
-  final num goal;
-  final Color color;
-  const FaceTag(this.y, this.r, this.side, this.name, this.value, this.goal, this.unit, this.color);
-}
-
-const _frames = 72;
-
-/// Pre-rendered spin frames of the 3D model, with a progress tag stuck to
-/// each face using the same camera the frames were rendered with.
-class Pyramid extends StatefulWidget {
-  final List<FaceTag> tags;
-  const Pyramid({super.key, required this.tags});
-  @override
-  State<Pyramid> createState() => _PyramidState();
-}
-
-class _PyramidState extends State<Pyramid> with SingleTickerProviderStateMixin {
-  late final Ticker ticker;
-  double az = 0;
-  Duration last = Duration.zero, held = Duration.zero;
-  bool dragging = false, loaded = false;
-
-  @override
-  void initState() {
-    super.initState();
-    ticker = createTicker((now) {
-      final dt = (now - last).inMicroseconds / 1e6;
-      last = now;
-      if (dragging || now < held) return;
-      // one turn every ~50 seconds
-      setState(() => az = (az - dt.clamp(0, 0.1) * 2 * pi / 50) % (2 * pi));
-    })..start();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (loaded) return;
-    loaded = true;
-    for (var i = 0; i < _frames; i++) {
-      precacheImage(AssetImage('assets/pyramid/${'$i'.padLeft(2, '0')}.webp'), context);
-    }
-  }
-
-  @override
-  void dispose() {
-    ticker.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, box) {
-      final w = box.maxWidth, h = w / 1.2;
-      final frame = ((az / (2 * pi) * _frames).round() % _frames + _frames) % _frames;
-      return GestureDetector(
-        onHorizontalDragStart: (_) => dragging = true,
-        onHorizontalDragUpdate: (d) => setState(() => az = (az - d.delta.dx * 2 * pi * 0.8 / h) % (2 * pi)),
-        onHorizontalDragEnd: (_) {
-          dragging = false;
-          held = last + const Duration(milliseconds: 3500);
-        },
-        onHorizontalDragCancel: () => dragging = false,
-        child: SizedBox(
-          width: w,
-          height: h,
-          child: Stack(clipBehavior: Clip.none, children: [
-            Image.asset('assets/pyramid/${'$frame'.padLeft(2, '0')}.webp', width: w, height: h, gaplessPlayback: true, filterQuality: FilterQuality.medium),
-            // tags snap to the drawn frame's angle so they stay glued to their face
-            for (final t in widget.tags) _tag(t, frame * 2 * pi / _frames, w, h),
-          ]),
-        ),
-      );
-    });
-  }
-
-  Widget _tag(FaceTag t, double angle, double w, double h) {
-    const el = 0.2, d = 2.037218449490965, tx = 0.0003662109375, ty = 0.336280517578125, tz = 0.0000457763671875;
-    final a = t.side * pi / 2;
-    final nx = sin(a).roundToDouble(), nz = cos(a).roundToDouble();
-    final px = t.r * nx, py = t.y, pz = t.r * nz;
-    final cx = tx + d * sin(angle) * cos(el), cy = ty + d * sin(el), cz = tz + d * cos(angle) * cos(el);
-    // facing: how much this side points at the camera
-    final vx = cx - px, vy = cy - py, vz = cz - pz;
-    final vl = sqrt(vx * vx + vy * vy + vz * vz);
-    final facing = ((((vx * nx + vz * nz) / vl) - 0.55) / 0.3).clamp(0.0, 1.0);
-    if (facing <= 0.01) return const SizedBox();
-    var fx = tx - cx, fy = ty - cy, fz = tz - cz;
-    final fl = sqrt(fx * fx + fy * fy + fz * fz);
-    fx /= fl;
-    fy /= fl;
-    fz /= fl;
-    var rx = -fz, rz = fx;
-    final rl = sqrt(rx * rx + rz * rz);
-    rx /= rl;
-    rz /= rl;
-    final ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
-    final ex = px - cx, ey = py - cy, ez = pz - cz;
-    final depth = ex * fx + ey * fy + ez * fz;
-    final tanV = tan(36 * pi / 360);
-    final sx = ((ex * rx + ez * rz) / depth / (tanV * 1.2) + 1) / 2 * w;
-    final sy = (1 - (ex * ux + ey * uy + ez * uz) / depth / tanV) / 2 * h;
-    final ratio = t.goal > 0 ? t.value / t.goal : 0.0;
-    return Positioned(
-      left: sx,
-      top: sy,
-      child: FractionalTranslation(
-        translation: const Offset(-0.5, -0.5),
-        child: Opacity(
-          opacity: facing,
-          child: Transform.scale(
-            scale: 0.82 + 0.18 * facing,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(6, 5, 10, 5),
-              decoration: BoxDecoration(color: const Color(0xE614171C), borderRadius: BorderRadius.circular(99), border: Border.all(color: t.color.withValues(alpha: 0.6))),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                SizedBox(
-                  width: 34,
-                  height: 34,
-                  child: Stack(alignment: Alignment.center, children: [
-                    SizedBox(width: 32, height: 32, child: CircularProgressIndicator(value: ratio.clamp(0, 1).toDouble(), strokeWidth: 3, color: t.color, backgroundColor: Colors.white12)),
-                    Text('${(ratio * 100).round()}%', style: mono(8.5, color: Colors.white, w: FontWeight.w700)),
-                  ]),
-                ),
-                const SizedBox(width: 6),
-                Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(t.name, style: inter(11, color: Colors.white, w: FontWeight.w700)),
-                  Text('${t.value.round()} / ${t.goal.round()} ${t.unit}', style: mono(9, color: Colors.white70)),
-                ]),
-              ]),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }

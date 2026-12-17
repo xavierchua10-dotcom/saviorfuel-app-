@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'store.dart';
 
-/// The "Fresh Plate" palette (same values as the web app).
+/// Same colour values as the web app. Light green (mint) is this app's default.
 class Pal {
   final Color bg, panel, panel2, panel3, line, text, dim, faint, accent, accentDim, danger, protein, proteinText, carbs, fat, water, star;
   final bool light;
@@ -63,10 +63,8 @@ final _mint = _lightPal(const Color(0xFFEAF4E6), const Color(0xFFE0EEDB), const 
 
 Pal get pal {
   final s = store.appSettings;
-  if (s['theme'] == 'light') {
-    return s['lightStyle'] == 'clean' ? _clean : (s['lightStyle'] == 'mint' ? _mint : _warm);
-  }
-  return s['darkStyle'] == 'glow' ? _glow : _dark;
+  if (s['appTheme'] == 'dark') return s['appDark'] == 'glow' ? _glow : _dark;
+  return s['appLight'] == 'clean' ? _clean : (s['appLight'] == 'warm' ? _warm : _mint);
 }
 
 TextStyle osw(double size, {Color? color, FontWeight w = FontWeight.w700, double spacing = 0, double? height}) =>
@@ -100,12 +98,12 @@ void toast(String message, {String? action, VoidCallback? onAction}) {
 
 /// A rounded bottom sheet with a title and a close button. [builder] gets a
 /// setState so the contents can redraw while the sheet is open.
-Future<T?> showSheet<T>(BuildContext context, {String? title, required Widget Function(BuildContext, StateSetter) builder}) {
+Future<T?> showSheet<T>(BuildContext context, {String? title, Color? color, required Widget Function(BuildContext, StateSetter) builder}) {
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: pal.panel,
+    backgroundColor: color ?? pal.panel,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) => Padding(
@@ -211,7 +209,7 @@ class AppCard extends StatelessWidget {
         padding: margin,
         child: Material(
           color: pal.panel,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: pal.line)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22), side: BorderSide(color: pal.line)),
           clipBehavior: Clip.antiAlias,
           child: InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
         ),

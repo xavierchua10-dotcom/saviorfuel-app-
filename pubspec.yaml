@@ -33,7 +33,6 @@ flutter:
     - assets/food_rules.json
     - assets/foods/
     - assets/icons/
-    - assets/pyramid/
     - assets/images/
   fonts:
     - family: Oswald

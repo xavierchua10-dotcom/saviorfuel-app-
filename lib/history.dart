@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'foods.dart';
 import 'meal_sheet.dart';
+import 'scan.dart';
 import 'store.dart';
 import 'ui.dart';
 
@@ -20,8 +21,9 @@ class HistoryTab extends StatefulWidget {
 class _HistoryTabState extends State<HistoryTab> {
   bool finding = false;
   String query = '';
-  int shown = 21;
+  int shown = 14;
   final filter = TextEditingController();
+  final open = <String>{todayKey()};
 
   @override
   Widget build(BuildContext context) {
@@ -35,14 +37,13 @@ class _HistoryTabState extends State<HistoryTab> {
     // This week, Monday to Sunday.
     final now = dateOfKey(todayKey());
     final week = [for (var i = 0; i < 7; i++) addDaysKey(todayKey(), i - (now.weekday - 1))];
-    final logged = week.where(map.containsKey).toList();
-    final avg = logged.isEmpty ? 0 : logged.fold<double>(0, (s, k) => s + map[k]!.calories) / logged.length;
-    final within = logged.where((k) => dayStatus(map[k]!.calories, goal) == 'on').length;
+    final top = week.fold<double>(goal.toDouble(), (s, k) => max(s, map[k]?.calories ?? 0));
 
     final children = <Widget>[
       Row(children: [
-        Expanded(child: Text('History', style: osw(28))),
+        Expanded(child: Text('History', style: osw(30))),
         IconButton(
+          tooltip: 'Find a food',
           onPressed: () => setState(() {
             finding = !finding;
             if (!finding) {
@@ -52,12 +53,9 @@ class _HistoryTabState extends State<HistoryTab> {
           }),
           icon: Icon(finding ? Icons.search_off : Icons.search, color: pal.text),
         ),
-        TextButton.icon(
-          onPressed: () => _openCalendar(context),
-          icon: Icon(Icons.calendar_month, size: 18, color: pal.accent),
-          label: Text('Calendar', style: inter(13, color: pal.accent, w: FontWeight.w700)),
-        ),
+        IconButton(tooltip: 'Calendar', onPressed: () => _openCalendar(context), icon: Icon(Icons.calendar_month, color: pal.text)),
       ]),
+      const SizedBox(height: 8),
       if (finding)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
@@ -67,79 +65,51 @@ class _HistoryTabState extends State<HistoryTab> {
 
     if (keys.isEmpty) {
       children.add(Padding(padding: const EdgeInsets.all(30), child: Text('No meal history yet. Logged meals will show up here.', textAlign: TextAlign.center, style: inter(14, color: pal.dim))));
-      return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 28), children: children);
+      return ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 24), children: children);
     }
 
     if (q.isEmpty) {
       children.add(AppCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Text('This week', style: osw(18)),
-            const Spacer(),
-            Text(logged.isEmpty ? 'nothing logged yet' : '${commas(avg)} kcal/day', style: mono(12, color: pal.accent, w: FontWeight.w700)),
-          ]),
-          const SizedBox(height: 12),
-          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            for (var i = 0; i < 7; i++)
-              GestureDetector(
-                onTap: map.containsKey(week[i]) ? () => openDay(context, week[i]) : null,
-                child: Column(children: [
-                  SizedBox(
-                    width: 34,
-                    height: 34,
-                    child: Stack(alignment: Alignment.center, children: [
-                      SizedBox(
-                        width: 32,
-                        height: 32,
-                        child: CircularProgressIndicator(
-                          value: map.containsKey(week[i]) && goal > 0 ? min(1.0, map[week[i]]!.calories / goal) : 0,
-                          strokeWidth: 3.5,
-                          backgroundColor: pal.panel3,
-                          color: statusColor(dayStatus(map[week[i]]?.calories ?? 0, goal)),
+          Text('This week, kcal a day', style: inter(13, color: pal.dim)),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 110,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (var i = 0; i < 7; i++) ...[
+                if (i > 0) const SizedBox(width: 10),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: map.containsKey(week[i]) ? () => openDay(context, week[i]) : null,
+                    child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      Container(
+                        height: map.containsKey(week[i]) && top > 0 ? max(4.0, map[week[i]]!.calories / top * 86) : 4,
+                        decoration: BoxDecoration(
+                          color: !map.containsKey(week[i]) ? pal.panel2 : (week[i] == todayKey() ? pal.accent : pal.accent.withValues(alpha: 0.45)),
+                          borderRadius: BorderRadius.circular(6),
                         ),
                       ),
-                      Text('${dateOfKey(week[i]).day}', style: mono(11, color: week[i] == todayKey() ? pal.accent : pal.text, w: FontWeight.w700)),
+                      const SizedBox(height: 6),
+                      Text(weekdayShort[i][0], style: inter(11, color: pal.dim)),
                     ]),
                   ),
-                  const SizedBox(height: 4),
-                  Text(weekdayShort[i][0], style: mono(10)),
-                ]),
-              ),
-          ]),
-          const SizedBox(height: 10),
-          Text(logged.isEmpty ? 'Log a meal to start your week.' : '${logged.length} day${logged.length == 1 ? '' : 's'} logged · $within within goal', style: inter(12.5, color: pal.dim)),
+                ),
+              ],
+            ]),
+          ),
         ]),
       ));
     }
 
-    var month = '';
-    for (final k in list) {
-      final d = map[k]!;
-      final m = k.substring(0, 7);
-      if (m != month) {
-        month = m;
-        final dt = dateOfKey(k);
-        children.add(sectionLabel('${monthLong[dt.month - 1]} ${dt.year}'));
-      }
-      final hits = q.isEmpty ? <Meal>[] : d.meals.where((x) => x.name.toLowerCase().contains(q)).take(3).toList();
+    if (list.isNotEmpty) {
       children.add(AppCard(
-        padding: const EdgeInsets.all(14),
-        onTap: () => openDay(context, k),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(formatDateLabel(k), style: osw(16, color: k == todayKey() ? pal.accent : pal.text)),
-                Text('${d.meals.length} meal${d.meals.length == 1 ? '' : 's'}', style: inter(12, color: pal.dim)),
-              ]),
-            ),
-            Text(commas(d.calories), style: osw(20)),
-            Text(goal > 0 ? ' / ${commas(goal)} kcal' : ' kcal', style: mono(11)),
-          ]),
-          const SizedBox(height: 8),
-          bar(goal > 0 ? d.calories / goal : 0, statusColor(dayStatus(d.calories, goal)), height: 5),
-          if (hits.isNotEmpty)
-            Padding(padding: const EdgeInsets.only(top: 8), child: Text(hits.map((x) => '${tidyName(x.name)} · ${x.calories.round()}').join('\n'), style: inter(12, color: pal.dim))),
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Column(children: [
+          for (var i = 0; i < list.length; i++) ...[
+            if (i > 0) Divider(height: 1, color: pal.panel2, indent: 16, endIndent: 16),
+            _day(context, map[list[i]]!, q),
+          ],
         ]),
       ));
     }
@@ -149,7 +119,52 @@ class _HistoryTabState extends State<HistoryTab> {
     if (q.isEmpty && matches.length > shown) {
       children.add(TextButton(onPressed: () => setState(() => shown += 21), child: Text('Show earlier', style: inter(14, color: pal.accent, w: FontWeight.w700))));
     }
-    return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 28), children: children);
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 24), children: children);
+  }
+
+  /// One day in the list; tap to see what was eaten.
+  Widget _day(BuildContext context, DayStats d, String q) {
+    final k = d.key;
+    final isOpen = q.isNotEmpty || open.contains(k);
+    final meals = store.mealsForDay(k).reversed.where((m) => q.isEmpty || m.name.toLowerCase().contains(q)).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      InkWell(
+        onTap: q.isNotEmpty ? () => openDay(context, k) : () => setState(() => isOpen ? open.remove(k) : open.add(k)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+          child: Row(children: [
+            Expanded(child: Text(formatDateLabel(k), style: osw(18))),
+            Text('${commas(d.calories)} kcal', style: inter(14, w: FontWeight.w600)),
+            const SizedBox(width: 8),
+            Icon(isOpen ? Icons.expand_more : Icons.chevron_right, size: 20, color: pal.dim),
+          ]),
+        ),
+      ),
+      if (isOpen) ...[
+        for (final m in meals)
+          InkWell(
+            onTap: () => openMealSheet(context, editing: m),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Row(children: [
+                Expanded(child: Text(tidyName(m.name), maxLines: 1, overflow: TextOverflow.ellipsis, style: inter(14, color: pal.dim))),
+                Text('${m.calories.round()} kcal', style: inter(14, color: pal.dim)),
+              ]),
+            ),
+          ),
+        if (q.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+            child: Row(children: [
+              TextButton(
+                  onPressed: () => openAddSheet(context, day: k == todayKey() ? null : k),
+                  child: Text('+ Add food', style: inter(13, color: pal.accent, w: FontWeight.w700))),
+              const Spacer(),
+              TextButton(onPressed: () => openDay(context, k), child: Text('Day details', style: inter(13, color: pal.accent, w: FontWeight.w700))),
+            ]),
+          ),
+      ],
+    ]);
   }
 }
 

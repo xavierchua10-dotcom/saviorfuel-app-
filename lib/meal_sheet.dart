@@ -359,7 +359,7 @@ void copyMealToToday(Meal m, [String? category]) {
 }
 
 Future<void> openLogAgain(BuildContext context, Meal m) async {
-  var category = suggestCategoryForNow();
+  var category = AddTarget.categoryNow;
   final photo = store.photoBytes(m.photoId);
   final days = DateTime.now().difference(dateOfKey(dateKey(m.loggedAt))).inDays;
   final when = dateKey(m.loggedAt) == todayKey()

@@ -241,13 +241,14 @@ class _NumberRowState extends State<_NumberRow> {
 }
 
 class ProfileTab extends StatefulWidget {
-  const ProfileTab({super.key});
+  /// Null for the tab itself; otherwise the settings page to show.
+  final String? section;
+  const ProfileTab({super.key, this.section});
   @override
   State<ProfileTab> createState() => _ProfileTabState();
 }
 
 class _ProfileTabState extends State<ProfileTab> {
-  String open = '';
   bool backupsOpen = false, dangerOpen = false;
   List<Map<String, dynamic>> backups = [];
 
@@ -260,36 +261,6 @@ class _ProfileTabState extends State<ProfileTab> {
   Future<void> _loadBackups() async {
     final b = await store.readBackups();
     if (mounted) setState(() => backups = b);
-  }
-
-  Widget _card(String id, IconData icon, String title, String sub, List<Widget> Function() body) {
-    final isOpen = open == id;
-    return AppCard(
-      padding: EdgeInsets.zero,
-      child: Column(children: [
-        InkWell(
-          onTap: () {
-            setState(() => open = isOpen ? '' : id);
-            if (id == 'data') _loadBackups();
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(children: [
-              Icon(icon, color: pal.accent),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(title, style: osw(17)),
-                  Text(sub, style: inter(12, color: pal.dim)),
-                ]),
-              ),
-              Icon(isOpen ? Icons.expand_less : Icons.expand_more, color: pal.dim),
-            ]),
-          ),
-        ),
-        if (isOpen) Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 14), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body())),
-      ]),
-    );
   }
 
   Widget _row(String label, String sub, {String? action, VoidCallback? onTap}) => Padding(
@@ -432,12 +403,12 @@ class _ProfileTabState extends State<ProfileTab> {
 
   List<Widget> _look() {
     final s = store.appSettings;
-    final light = s['theme'] == 'light';
+    final light = s['appTheme'] != 'dark';
     return [
       Row(children: [
-        Expanded(child: Pill('Dark', active: !light, onTap: () => _set('theme', 'dark'))),
+        Expanded(child: Pill('Dark', active: !light, onTap: () => _set('appTheme', 'dark'))),
         const SizedBox(width: 8),
-        Expanded(child: Pill('Light', active: light, onTap: () => _set('theme', 'light'))),
+        Expanded(child: Pill('Light', active: light, onTap: () => _set('appTheme', 'light'))),
       ]),
       const SizedBox(height: 8),
       Row(children: [
@@ -445,9 +416,9 @@ class _ProfileTabState extends State<ProfileTab> {
         light
             ? Seg(
                 options: const {'warm': 'Warm', 'clean': 'Clean', 'mint': 'Mint'},
-                value: s['lightStyle'] == 'clean' || s['lightStyle'] == 'mint' ? '${s['lightStyle']}' : 'warm',
-                onChanged: (v) => _set('lightStyle', v))
-            : Seg(options: const {'classic': 'Classic', 'glow': 'Glow'}, value: s['darkStyle'] == 'glow' ? 'glow' : 'classic', onChanged: (v) => _set('darkStyle', v)),
+                value: s['appLight'] == 'clean' || s['appLight'] == 'warm' ? '${s['appLight']}' : 'mint',
+                onChanged: (v) => _set('appLight', v))
+            : Seg(options: const {'classic': 'Classic', 'glow': 'Glow'}, value: s['appDark'] == 'glow' ? 'glow' : 'classic', onChanged: (v) => _set('appDark', v)),
       ]),
       const SizedBox(height: 12),
       Row(children: [
@@ -525,119 +496,130 @@ class _ProfileTabState extends State<ProfileTab> {
         _row('Instagram', '@im.savior_', action: 'Open', onTap: () => _link('https://instagram.com/im.savior_')),
       ];
 
+  String _lookName() {
+    final s = store.appSettings;
+    if (s['appTheme'] == 'dark') return s['appDark'] == 'glow' ? 'Dark glow' : 'Dark';
+    return s['appLight'] == 'warm' ? 'Warm light' : (s['appLight'] == 'clean' ? 'Clean light' : 'Light green');
+  }
+
+  static const _titles = {'plan': 'My plan', 'look': 'Look', 'data': 'Your data', 'help': 'Help'};
+
+  Widget _page(String section) {
+    final s = store.appSettings;
+    final name = '${s['name'] ?? ''}'.trim();
+    final body = switch (section) {
+      'plan' => [_row('Your name', name.isEmpty ? 'Shown on your share card' : name, action: 'Edit', onTap: () => _editName(context)), ..._plan()],
+      'look' => _look(),
+      'data' => [
+          ..._data(),
+          const SizedBox(height: 16),
+          InkWell(
+            onTap: () => setState(() => dangerOpen = !dangerOpen),
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Row(children: [
+                Text('DANGER ZONE', style: mono(11, spacing: 2, color: pal.danger, w: FontWeight.w700)),
+                const Spacer(),
+                Icon(dangerOpen ? Icons.expand_less : Icons.expand_more, size: 18, color: pal.danger),
+              ]),
+            ),
+          ),
+          if (dangerOpen) _eraseButton(),
+        ],
+      _ => [
+          _row('Share my profile', 'A card with your streak and stats', action: 'Share', onTap: shareProfile),
+          ..._about(),
+          const SizedBox(height: 10),
+          Center(child: Text('SaviorFuel v$appVersion', style: mono(11, color: pal.faint))),
+        ],
+    };
+    return Scaffold(
+      appBar: AppBar(backgroundColor: pal.bg, foregroundColor: pal.text, title: Text(_titles[section]!, style: osw(22))),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
+        AppCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body)),
+      ]),
+    );
+  }
+
+  Widget _eraseButton() => OutlinedButton(
+        style: OutlinedButton.styleFrom(side: BorderSide(color: pal.danger), padding: const EdgeInsets.symmetric(vertical: 14)),
+        onPressed: () async {
+          final ok = await confirmSheet(context,
+              title: 'Erase everything?',
+              note: cloud.signedIn
+                  ? 'All logged meals are removed and your goals reset. Because you’re signed in, this also erases your online backup. This can’t be undone.'
+                  : 'All logged meals are removed and your goals reset. This can’t be undone.',
+              confirmLabel: 'Erase everything');
+          if (!ok) return;
+          await store.makeSafetyCopy('before erase');
+          store.eraseAll();
+          await _loadBackups();
+        },
+        child: Text('Erase all data', style: inter(14, color: pal.danger, w: FontWeight.w700)),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final s = store.appSettings;
-    final map = store.dayStats();
-    final streak = store.streak(map);
-    final name = '${s['name'] ?? ''}'.trim();
-    final imperial = s['unit'] == 'imperial';
-    final kg = store.profile['weightKg'] as num;
-    final g = store.goals;
-    var since = 'Ready to log your first meal';
-    if (map.isNotEmpty) {
-      final d = dateOfKey((map.keys.toList()..sort()).first);
-      since = 'Logging since ${monthShort[d.month - 1]} ${d.year}';
-    }
+    final section = widget.section;
+    if (section != null) return ListenableBuilder(listenable: store, builder: (context, _) => _page(section));
 
-    Widget stat(String v, String l, {VoidCallback? onTap, bool accent = false}) => Expanded(
-          child: AppCard(
-            margin: const EdgeInsets.symmetric(horizontal: 4),
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            onTap: onTap,
-            child: Column(children: [
-              Text(v, style: osw(22, color: accent ? pal.accent : pal.text)),
-              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                Text(l, style: inter(11, color: pal.dim)),
-                if (onTap != null) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.edit, size: 11, color: pal.dim)),
-              ]),
-            ]),
-          ),
-        );
+    final goal = store.goals['calories']!;
+    final rows = [
+      ('plan', 'My plan', '${commas(goal)} kcal a day'),
+      ('look', 'Look', _lookName()),
+      ('data', 'Your data', 'Export and import'),
+      ('help', 'Help', 'Sources and privacy'),
+    ];
 
-    return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
-      Row(children: [
-        Container(
-          width: 64,
-          height: 64,
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(color: pal.panel, shape: BoxShape.circle, border: Border.all(color: pal.accent, width: 2)),
-          child: Image.asset(pal.light ? 'assets/images/logo-mark-light.png' : 'assets/images/logo-mark.png'),
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(name.isEmpty ? 'You' : name, style: osw(26)),
-            Text(since, style: inter(12.5, color: pal.dim)),
-          ]),
-        ),
-      ]),
-      const SizedBox(height: 12),
-      Row(children: [
-        Expanded(child: OutlinedButton(onPressed: shareProfile, child: Text('Share profile', style: inter(13, color: pal.accent, w: FontWeight.w700)))),
-        const SizedBox(width: 8),
-        IconButton.outlined(onPressed: () => _editName(context), icon: Icon(Icons.edit_outlined, size: 18, color: pal.text)),
-      ]),
-      const SizedBox(height: 12),
-      Row(children: [
-        stat('${streak.current}', 'Day streak', accent: true),
-        stat('${store.meals.length}', 'Meals logged'),
-        stat(s['weightAssumed'] == true ? '– ${imperial ? 'lb' : 'kg'}' : '${imperial ? kgToLb(kg).round() : kg} ${imperial ? 'lb' : 'kg'}', 'Weight', onTap: () => openWeightSheet(context)),
-      ]),
-      const SizedBox(height: 12),
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 24), children: [
+      Text('Profile', style: osw(30)),
+      const SizedBox(height: 10),
       ListenableBuilder(
         listenable: cloud,
         builder: (context, _) => AppCard(
+          padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
           onTap: () => cloud.signedIn ? openAccount(context) : openSignIn(context),
           child: Row(children: [
-            Icon(Icons.cloud_outlined, color: pal.accent, size: 28),
-            const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(cloud.signedIn ? (cloud.user!.email ?? cloud.user!.displayName ?? 'Signed in') : 'Back up your log', style: inter(14.5, w: FontWeight.w700)),
-                Text(cloud.signedIn ? cloud.statusText : 'Sign in to keep it safe and use it on any phone', style: inter(12, color: pal.dim)),
+                Text(cloud.signedIn ? (cloud.user!.email ?? cloud.user!.displayName ?? 'Signed in') : 'Back up your log', style: osw(18)),
+                Text(cloud.signedIn ? cloud.statusText : 'Sign in to use it on any phone', style: inter(13, color: pal.dim)),
               ]),
             ),
-            Icon(Icons.chevron_right, color: pal.dim),
+            const SizedBox(width: 8),
+            cloud.signedIn
+                ? Icon(Icons.chevron_right, color: pal.dim)
+                : FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: pal.accent, foregroundColor: pal.onAccent, minimumSize: const Size(0, 44)),
+                    onPressed: () => openSignIn(context),
+                    child: Text('Sign in', style: inter(14, w: FontWeight.w700, color: pal.onAccent)),
+                  ),
           ]),
         ),
       ),
-      sectionLabel('Settings'),
-      _card('plan', Icons.track_changes, 'My plan', '${g['calories']!.round()} kcal · P ${g['protein']} · C ${g['carbs']} · F ${g['fat']}', _plan),
-      _card('look', Icons.palette_outlined, 'Look & feel',
-          '${s['theme'] == 'light' ? 'Light' : (s['darkStyle'] == 'glow' ? 'Dark · Glow' : 'Dark')} · Haptics ${s['haptic'] == false ? 'off' : 'on'}', _look),
-      _card('data', Icons.storage_outlined, 'Your data', '${store.meals.length} meals · Export / Import / Safety copies', _data),
-      _card('about', Icons.info_outline, 'Help & about', 'Sources · Privacy · Share', _about),
-      Center(child: Text('SaviorFuel v$appVersion', style: mono(11, color: pal.faint))),
-      const SizedBox(height: 10),
-      InkWell(
-        onTap: () => setState(() => dangerOpen = !dangerOpen),
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(children: [
-            Text('DANGER ZONE', style: mono(11, spacing: 2, color: pal.danger, w: FontWeight.w700)),
-            const Spacer(),
-            Icon(dangerOpen ? Icons.expand_less : Icons.expand_more, size: 18, color: pal.danger),
-          ]),
-        ),
+      AppCard(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Column(children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) Divider(height: 1, color: pal.panel2, indent: 16, endIndent: 16),
+            InkWell(
+              onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ProfileTab(section: rows[i].$1))),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(rows[i].$2, style: osw(18)),
+                      Text(rows[i].$3, style: inter(13, color: pal.dim)),
+                    ]),
+                  ),
+                  Icon(Icons.chevron_right, color: pal.dim),
+                ]),
+              ),
+            ),
+          ],
+        ]),
       ),
-      if (dangerOpen)
-        OutlinedButton(
-          style: OutlinedButton.styleFrom(side: BorderSide(color: pal.danger), padding: const EdgeInsets.symmetric(vertical: 14)),
-          onPressed: () async {
-            final ok = await confirmSheet(context,
-                title: 'Erase everything?',
-                note: cloud.signedIn
-                    ? 'All logged meals are removed and your goals reset. Because you’re signed in, this also erases your online backup. This can’t be undone.'
-                    : 'All logged meals are removed and your goals reset. This can’t be undone.',
-                confirmLabel: 'Erase everything');
-            if (!ok) return;
-            await store.makeSafetyCopy('before erase');
-            store.eraseAll();
-            await _loadBackups();
-          },
-          child: Text('Erase all data', style: inter(14, color: pal.danger, w: FontWeight.w700)),
-        ),
     ]);
   }
 }

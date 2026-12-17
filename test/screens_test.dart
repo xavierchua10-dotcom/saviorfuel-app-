@@ -67,15 +67,19 @@ void main() {
 
     await tester.pumpWidget(const SaviorFuelApp());
     await shot('1_log');
-    for (final (i, label) in ['History', 'Scan', 'Insights', 'Profile'].indexed) {
+    await tester.tap(find.byTooltip('Add food'));
+    await shot('2_add');
+    await tester.tapAt(const Offset(20, 40));
+    await settle();
+    for (final (i, label) in ['History', 'Insights', 'Profile'].indexed) {
       await tester.tap(find.text(label).last);
-      await shot('${i + 2}_${label.toLowerCase()}');
+      await shot('${i + 3}_${label.toLowerCase()}');
     }
 
-    store.appSettings['theme'] = 'light';
+    store.appSettings['appTheme'] = 'dark';
     store.touch();
     await tester.tap(find.text('Log').last);
-    await shot('6_log_light');
+    await shot('6_log_dark');
     // Leave no repeating animation or timer running.
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));

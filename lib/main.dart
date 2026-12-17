@@ -6,7 +6,6 @@ import 'foods.dart';
 import 'history.dart';
 import 'insights.dart';
 import 'log.dart';
-import 'meal_sheet.dart';
 import 'profile.dart';
 import 'scan.dart';
 import 'signin.dart';
@@ -50,7 +49,7 @@ class SaviorFuelApp extends StatelessWidget {
           theme: ThemeData(useMaterial3: true, colorScheme: scheme, scaffoldBackgroundColor: p.bg, fontFamily: 'Inter'),
           builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
             value: (p.light ? SystemUiOverlayStyle.dark : SystemUiOverlayStyle.light)
-                .copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: p.panel, systemNavigationBarIconBrightness: p.light ? Brightness.dark : Brightness.light),
+                .copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: p.bg, systemNavigationBarIconBrightness: p.light ? Brightness.dark : Brightness.light),
             child: child!,
           ),
           home: store.appSettings['welcomed'] == true || store.meals.isNotEmpty ? const Shell() : const WelcomeScreen(),
@@ -91,20 +90,22 @@ class ShellState extends State<Shell> {
   void go(int i) {
     FocusScope.of(context).unfocus();
     setState(() => tab = i);
-    if (i != 2 && i != 0) AddTarget.category = null;
   }
+
+  Future<void> _add([String? category]) => openAddSheet(context, category: category);
 
   Widget _item(int i, IconData icon, String label) {
     final on = tab == i;
     return Expanded(
       child: InkWell(
+        borderRadius: BorderRadius.circular(24),
         onTap: () => go(i),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, color: on ? pal.accent : pal.faint, size: 23),
+        child: SizedBox(
+          height: 56,
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, color: on ? pal.accent : pal.dim, size: 23),
             const SizedBox(height: 2),
-            Text(label, style: inter(10.5, color: on ? pal.accent : pal.faint, w: on ? FontWeight.w700 : FontWeight.w500)),
+            Text(label, style: inter(11, color: on ? pal.accent : pal.dim, w: FontWeight.w600)),
           ]),
         ),
       ),
@@ -119,10 +120,9 @@ class ShellState extends State<Shell> {
         final streak = store.streak(store.dayStats()).current;
         final Widget body = switch (tab) {
           1 => const HistoryTab(),
-          2 => ScanTab(onLogged: () => go(0)),
-          3 => const InsightsTab(),
-          4 => const ProfileTab(),
-          _ => LogTab(onAdd: () => go(2)),
+          2 => const InsightsTab(),
+          3 => const ProfileTab(),
+          _ => LogTab(onAdd: _add),
         };
         return PopScope(
           canPop: false,
@@ -142,53 +142,53 @@ class ShellState extends State<Shell> {
               bottom: false,
               child: Column(children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
-                  child: Row(children: [
-                    Image.asset(pal.light ? 'assets/images/logo-mark-light.png' : 'assets/images/logo-mark.png', width: 34, height: 34, cacheWidth: 120),
-                    const SizedBox(width: 8),
-                    Text('SaviorFuel', style: osw(19)),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: () => go(3),
-                      icon: const Text('🔥', style: TextStyle(fontSize: 16)),
-                      label: Text('$streak', style: osw(17, color: streak > 0 ? pal.accent : pal.dim)),
+                  padding: const EdgeInsets.fromLTRB(20, 10, 16, 6),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                    Image.asset(pal.light ? 'assets/images/logo-mark-light.png' : 'assets/images/logo-mark.png', width: 46, height: 46, cacheWidth: 160, semanticLabel: 'SaviorFuel'),
+                    Material(
+                      color: pal.panel,
+                      shape: StadiumBorder(side: BorderSide(color: pal.line)),
+                      child: InkWell(
+                        customBorder: const StadiumBorder(),
+                        onTap: () => go(2),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          child: Row(children: [
+                            Icon(Icons.local_fire_department, size: 17, color: streak > 0 ? pal.protein : pal.faint),
+                            const SizedBox(width: 6),
+                            Text('$streak ${streak == 1 ? 'day' : 'days'}', style: inter(14, w: FontWeight.w600)),
+                          ]),
+                        ),
+                      ),
                     ),
                   ]),
                 ),
                 Expanded(child: body),
               ]),
             ),
-            bottomNavigationBar: Container(
-              decoration: BoxDecoration(color: pal.panel, border: Border(top: BorderSide(color: pal.line))),
-              child: SafeArea(
-                top: false,
-                child: Row(children: [
-                  _item(0, Icons.restaurant, 'Log'),
-                  _item(1, Icons.history, 'History'),
-                  Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => go(2),
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        Container(
-                          width: 54,
-                          height: 46,
-                          margin: const EdgeInsets.only(top: 4),
-                          decoration: BoxDecoration(
-                            color: pal.accent,
-                            borderRadius: BorderRadius.circular(18),
-                            boxShadow: [BoxShadow(color: pal.accent.withValues(alpha: 0.35), blurRadius: 14, offset: const Offset(0, 3))],
-                          ),
-                          child: Icon(Icons.center_focus_strong, color: pal.onAccent, size: 26),
-                        ),
-                        Text('Scan', style: inter(10.5, color: tab == 2 ? pal.accent : pal.faint, w: FontWeight.w700)),
-                        const SizedBox(height: 3),
-                      ]),
+            bottomNavigationBar: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  decoration: BoxDecoration(color: pal.panel, borderRadius: BorderRadius.circular(34), border: Border.all(color: pal.line)),
+                  child: Row(children: [
+                    _item(0, Icons.restaurant, 'Log'),
+                    _item(1, Icons.history, 'History'),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: IconButton(
+                        tooltip: 'Add food',
+                        style: IconButton.styleFrom(backgroundColor: pal.accent, foregroundColor: pal.onAccent, fixedSize: const Size(56, 56)),
+                        onPressed: () => _add(),
+                        icon: const Icon(Icons.add, size: 30),
+                      ),
                     ),
-                  ),
-                  _item(3, Icons.bar_chart, 'Insights'),
-                  _item(4, Icons.person_outline, 'Profile'),
-                ]),
+                    _item(2, Icons.bar_chart, 'Insights'),
+                    _item(3, Icons.person_outline, 'Profile'),
+                  ]),
+                ),
               ),
             ),
           ),

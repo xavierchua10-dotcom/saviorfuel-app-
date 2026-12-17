@@ -1,5 +1,5 @@
 // SaviorFuel - Copyright (c) 2026 Xavier Chua (Savior). All rights reserved.
-// Scan tab, the camera (barcode + food photo) and the AI result sheet.
+// The "+" sheet, the camera (barcode + food photo) and the AI result sheet.
 import 'dart:async';
 import 'dart:convert';
 
@@ -30,118 +30,84 @@ void _setAiLeft(int n) {
   store.save(sync: false);
 }
 
-class ScanTab extends StatelessWidget {
-  final VoidCallback onLogged;
-  const ScanTab({super.key, required this.onLogged});
+/// The "+" sheet: snap, barcode, search, and favourites one tap away.
+Future<void> openAddSheet(BuildContext context, {String? category, String? day}) async {
+  AddTarget.category = category;
+  AddTarget.day = day;
+  final target = day == null ? categoryLabel(AddTarget.categoryNow) : formatDateLabel(day);
+  final left = aiLeft();
 
-  @override
-  Widget build(BuildContext context) {
-    final cat = mealCategories.firstWhere((c) => c.id == AddTarget.categoryNow);
-    final left = aiLeft();
-    final seen = <String>{};
-    final recent = <Meal>[];
-    for (final m in [...store.meals]..sort((a, b) => b.loggedAt - a.loggedAt)) {
-      if (recent.length >= 5) break;
-      if (seen.add(m.name.toLowerCase())) recent.add(m);
+  var favs = <Food>[];
+  final recent = <Meal>[];
+  if (day == null) {
+    favs = store.savedFoods.map(Food.fromSaved).where((f) => f.fav).take(6).toList();
+    if (favs.isEmpty) {
+      final seen = <String>{};
+      for (final m in [...store.meals]..sort((a, b) => b.loggedAt - a.loggedAt)) {
+        if (recent.length >= 4) break;
+        if (seen.add(m.name.toLowerCase())) recent.add(m);
+      }
     }
+  }
 
-    Widget tile(IconData icon, String title, String sub, VoidCallback onTap) => Expanded(
+  final action = await showSheet<Future<void> Function()>(context, title: 'Add to $target', color: pal.bg, builder: (ctx, _) {
+    Widget way(IconData icon, String label, String? note, Future<void> Function() run) => Expanded(
           child: AppCard(
             margin: EdgeInsets.zero,
-            onTap: onTap,
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
+            onTap: () => Navigator.pop(ctx, run),
             child: Column(children: [
-              Icon(icon, color: pal.accent, size: 30),
-              const SizedBox(height: 8),
-              Text(title, style: osw(17)),
-              Text(sub, style: inter(12, color: pal.dim)),
+              Icon(icon, color: pal.accent, size: 26),
+              const SizedBox(height: 6),
+              Text(label, style: inter(13, w: FontWeight.w600)),
+              if (note != null) Text(note, style: inter(11, color: pal.dim)),
             ]),
           ),
         );
 
-    Future<void> run(Future<bool> Function() f) async {
-      if (await f()) onLogged();
-    }
-
-    return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
-      AppCard(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        onTap: () async {
-          await showSheet<void>(context, title: 'Adding to', builder: (ctx, _) {
-            return Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final c in mealCategories)
-                Pill(c.label, active: c.id == cat.id, onTap: () {
-                  AddTarget.category = c.id;
-                  Navigator.pop(ctx);
-                }),
-            ]);
-          });
-          store.touch();
-        },
-        child: Row(children: [
-          Text(cat.emoji, style: const TextStyle(fontSize: 26)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Adding to', style: inter(12, color: pal.dim)),
-              Text(cat.label, style: osw(18)),
+    Widget quick(IconData icon, String name, num kcal, Future<void> Function() run) => InkWell(
+          onTap: () => Navigator.pop(ctx, run),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+            child: Row(children: [
+              Icon(icon, size: 18, color: pal.star),
+              const SizedBox(width: 10),
+              Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: inter(15, w: FontWeight.w600))),
+              Text('${kcal.round()} kcal', style: inter(13, color: pal.dim)),
+              const SizedBox(width: 10),
+              Icon(Icons.add, size: 18, color: pal.accent),
             ]),
           ),
-          Text('Change ▾', style: inter(13, color: pal.accent, w: FontWeight.w600)),
+        );
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          way(Icons.photo_camera_outlined, 'Snap photo', left == null ? null : '$left left today', () => openScanner(context, photo: true)),
+          const SizedBox(width: 10),
+          way(Icons.qr_code_scanner, 'Barcode', null, () => openScanner(context, photo: false)),
+          const SizedBox(width: 10),
+          way(Icons.search, 'Search', null, () => openFoodSearch(context)),
         ]),
       ),
-      Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Material(
-          borderRadius: BorderRadius.circular(22),
-          clipBehavior: Clip.antiAlias,
-          color: pal.accent,
-          child: InkWell(
-            onTap: () => run(() => openScanner(context, photo: true)),
-            child: Padding(
-              padding: const EdgeInsets.all(22),
-              child: Column(children: [
-                Icon(Icons.photo_camera, size: 46, color: pal.onAccent),
-                const SizedBox(height: 10),
-                Text('Snap your meal', style: osw(24, color: pal.onAccent)),
-                Text('Point at your plate and the AI lists what\'s on it.', textAlign: TextAlign.center, style: inter(13, color: pal.onAccent)),
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(99)),
-                  child: Text(
-                    'AI  ${left == null ? 'Free daily scans' : (left == 0 ? 'No free scans left today' : '$left free scan${left == 1 ? '' : 's'} left')}',
-                    style: mono(11, color: pal.onAccent, w: FontWeight.w700),
-                  ),
-                ),
-              ]),
-            ),
-          ),
+      if (favs.isNotEmpty || recent.isNotEmpty) ...[
+        const SizedBox(height: 14),
+        sectionLabel(favs.isNotEmpty ? 'Favourites' : 'Recent'),
+        AppCard(
+          margin: EdgeInsets.zero,
+          padding: EdgeInsets.zero,
+          child: Column(children: [
+            for (final f in favs) quick(Icons.star, splitFoodName(f.name).main, f.nut.cal, () => logFood(context, f)),
+            for (final m in recent) quick(Icons.history, splitFoodName(tidyName(m.name)).main, m.calories, () => openLogAgain(context, m)),
+          ]),
         ),
-      ),
-      Row(children: [
-        tile(Icons.qr_code_scanner, 'Barcode', 'Packaged food', () => run(() => openScanner(context, photo: false))),
-        const SizedBox(width: 12),
-        tile(Icons.search, 'Search', 'Type the name', () async {
-          final before = store.meals.length;
-          await openFoodSearch(context);
-          if (store.meals.length > before) onLogged();
-        }),
-      ]),
-      if (recent.isNotEmpty) ...[
-        const SizedBox(height: 16),
-        sectionLabel('Recent'),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final m in recent)
-            ActionChip(
-              backgroundColor: pal.panel,
-              side: BorderSide(color: pal.line),
-              label: Text('${splitFoodName(tidyName(m.name)).main}  ${m.calories.round()} kcal', style: inter(12.5)),
-              onPressed: () => openLogAgain(context, m),
-            ),
-        ]),
       ],
     ]);
-  }
+  });
+
+  if (action != null && context.mounted) await action();
+  AddTarget.category = null;
+  AddTarget.day = null;
 }
 
 /// Opens the camera. Returns true when something was logged.
