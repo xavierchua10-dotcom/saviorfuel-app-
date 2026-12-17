@@ -322,7 +322,9 @@ class _ScannerPageState extends State<_ScannerPage> with WidgetsBindingObserver 
       if (res.statusCode == 200 && data['remainingToday'] is num) _setAiLeft((data['remainingToday'] as num).toInt());
       if (res.statusCode != 200) {
         if (data['code'] == 'ip_limit') _setAiLeft(0);
-        return _fail('${data['error'] ?? 'Scan failed (${res.statusCode})'}');
+        // The Worker says why Google refused; show it so the cause can be found.
+        final code = '${data['code'] ?? ''}';
+        return _fail('${data['error'] ?? 'Scan failed (${res.statusCode})'}${code.startsWith('upstream_') ? '\nCode: $code' : ''}');
       }
       if (data['items'] is! List || (data['items'] as List).isEmpty) {
         return _fail('Couldn\'t spot any food — get closer, add light, and try again.');
