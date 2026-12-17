@@ -108,15 +108,17 @@ class _InsightsTabState extends State<InsightsTab> {
           ])),
           Text(t.calories > goal ? '${commas(t.calories - goal)} over' : '${commas(goal - t.calories)} left', style: inter(13, color: t.calories > goal ? pal.danger : pal.accent, w: FontWeight.w700)),
           const SizedBox(height: 10),
-          Wrap(spacing: 8, children: [
+          FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
             for (final (l, v, gl, c) in [('Protein', t.protein, g['protein']!, pal.protein), ('Carbs', t.carbs, g['carbs']!, pal.carbs), ('Fat', t.fat, g['fat']!, pal.fat)])
               Chip(
                 backgroundColor: pal.panel2,
                 side: BorderSide.none,
                 avatar: CircleAvatar(backgroundColor: c, radius: 5),
                 label: Text('$l ${pctUncapped(v, gl)}%', style: inter(12)),
+                labelPadding: const EdgeInsets.only(left: 2, right: 4),
+                visualDensity: VisualDensity.compact,
               ),
-          ]),
+          ])),
         ]),
       ),
       Row(children: [

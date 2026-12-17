@@ -157,6 +157,7 @@ class LogTab extends StatelessWidget {
               g['fat']! > 0 ? t.fat / g['fat']! : 0,
             ]),
           ),
+          const SizedBox(height: 18),
           Text(lab, style: mono(11, spacing: 2, w: FontWeight.w700, color: pal.accent)),
           const SizedBox(height: 2),
           Text(title, style: osw(24)),
