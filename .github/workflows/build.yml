@@ -1,0 +1,64 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Create the Android project
+        run: |
+          tool/ci.sh create flutter create --platforms=android --org com.savior --project-name saviorfuel .
+          tool/ci.sh prepare python3 tool/prepare_android.py
+          tool/ci.sh pubget flutter pub get
+      - name: Check the code
+        run: tool/ci.sh analyze flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Draw screen previews
+        id: previews
+        continue-on-error: true
+        run: tool/ci.sh previews flutter test --update-goldens test/screens_test.dart
+      - name: Build the APK
+        run: |
+          tool/ci.sh build flutter build apk --release --target-platform android-arm64 --build-number="${{ github.run_number }}"
+          cp build/app/outputs/flutter-apk/app-release.apk SaviorFuel.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaviorFuel-apk
+          path: SaviorFuel.apk
+      - name: Publish the download
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest SaviorFuel.apk --latest --title "SaviorFuel (build ${{ github.run_number }})" --notes "Tap SaviorFuel.apk below to download, then open it to install."
+      - name: Save previews
+        continue-on-error: true
+        run: |
+          ls test/goldens/*.png
+          git config user.name ci
+          git config user.email ci@localhost
+          git checkout --orphan previews
+          git rm -rfq --cached .
+          git add -f test/goldens/*.png
+          git commit -qm "Screen previews, build ${{ github.run_number }}"
+          git push -qf origin previews

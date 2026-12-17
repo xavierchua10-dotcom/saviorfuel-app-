@@ -1,0 +1,10 @@
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+build/
+android/
+pubspec.lock
+test/goldens/
+*.iml
+.idea/

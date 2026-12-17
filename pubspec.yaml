@@ -1,0 +1,64 @@
+name: saviorfuel
+description: SaviorFuel food and macro tracker. Copyright (c) 2026 Xavier Chua (Savior). All rights reserved.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  path_provider: ^2.1.0
+  http: ^1.2.0
+  firebase_core: ^4.0.0
+  firebase_auth: ^6.0.0
+  cloud_firestore: ^6.0.0
+  google_sign_in: ^7.1.0
+  camera: ^0.11.0
+  google_mlkit_barcode_scanning: ^0.14.0
+  image_picker: ^1.1.0
+  image: ^4.3.0
+  share_plus: ^11.0.0
+  file_selector: ^1.0.3
+  url_launcher: ^6.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/food_rules.json
+    - assets/foods/
+    - assets/icons/
+    - assets/pyramid/
+    - assets/images/
+  fonts:
+    - family: Oswald
+      fonts:
+        - asset: assets/fonts/Oswald_500Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Oswald_600SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Oswald_700Bold.ttf
+          weight: 700
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter_400Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Inter_500Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Inter_600SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Inter_700Bold.ttf
+          weight: 700
+    - family: Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono_400Regular.ttf
+          weight: 400
+        - asset: assets/fonts/JetBrainsMono_500Medium.ttf
+          weight: 500
+        - asset: assets/fonts/JetBrainsMono_700Bold.ttf
+          weight: 700
