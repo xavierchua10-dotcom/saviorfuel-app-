@@ -52,6 +52,19 @@ if 'signing.keystore' not in s:
     s = s.replace('android {\n', block, 1)
     write(gradle, s)
 
+# Android lint crashes on the camera plugin's comments (a bug in lint itself),
+# so the release-time lint pass is off. `flutter analyze` still checks our code.
+root = 'android/build.gradle.kts'
+s = read(root)
+if 'lintVital' not in s:
+    write(root, s + '''
+subprojects {
+    tasks.configureEach {
+        if (name.startsWith("lintVital")) enabled = false
+    }
+}
+''')
+
 # Google sign-in: switched on when google-services.json is in the repo root.
 if os.path.exists('google-services.json'):
     j = json.loads(read('google-services.json'))

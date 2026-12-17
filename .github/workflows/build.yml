@@ -19,8 +19,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -28,6 +28,13 @@ jobs:
         with:
           channel: stable
           cache: true
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: gradle-
       - name: Create the Android project
         run: |
           tool/ci.sh create flutter create --platforms=android --org com.savior --project-name saviorfuel .
@@ -52,6 +59,7 @@ jobs:
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest SaviorFuel.apk --latest --title "SaviorFuel (build ${{ github.run_number }})" --notes "Tap SaviorFuel.apk below to download, then open it to install."
       - name: Save previews
+        if: always() && steps.previews.outcome == 'success'
         continue-on-error: true
         run: |
           ls test/goldens/*.png
