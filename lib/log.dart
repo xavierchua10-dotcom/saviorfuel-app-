@@ -7,12 +7,13 @@ import 'meal_sheet.dart';
 import 'store.dart';
 import 'ui.dart';
 
-/// The rows on the Log tab. Both snack slots share one row.
+/// The rows on the Log tab, in the order of the day.
 const logSlots = [
   ('Breakfast', ['breakfast']),
+  ('Morning snack', ['morning-snack']),
   ('Lunch', ['lunch']),
+  ('Evening snack', ['evening-snack']),
   ('Dinner', ['dinner']),
-  ('Snacks', ['morning-snack', 'evening-snack']),
 ];
 
 /// The slot a "+" on that row adds to.
@@ -61,9 +62,9 @@ class _LogTabState extends State<LogTab> {
         padding: const EdgeInsets.all(18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Today', style: inter(14, color: pal.dim)),
-          Text.rich(TextSpan(style: osw(42, height: 1.15), children: [
-            TextSpan(text: '${commas(goal > 0 ? (goal - t.calories).abs() : t.calories)} kcal '),
-            TextSpan(text: goal <= 0 ? 'eaten' : (over ? 'over' : 'left'), style: TextStyle(color: over ? pal.danger : pal.accent)),
+          Text.rich(TextSpan(style: osw(42, height: 1.15, color: over ? pal.danger : null), children: [
+            TextSpan(text: commas(t.calories)),
+            TextSpan(text: goal > 0 ? ' / ${commas(goal)} kcal' : ' kcal eaten', style: osw(22, color: pal.dim)),
           ])),
           const SizedBox(height: 14),
           bar(goal > 0 ? t.calories / goal : 0, over ? pal.danger : pal.accent, height: 14),
