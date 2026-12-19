@@ -1,0 +1,448 @@
+// SaviorFuel - Copyright (c) 2026 Xavier Chua (Savior). All rights reserved.
+// "Tell Savior": say (or snap) what you ate, then correct it in words.
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import 'log.dart';
+import 'meal_sheet.dart';
+import 'scan.dart';
+import 'store.dart';
+import 'ui.dart';
+
+Future<void> openTellSavior(BuildContext context) async {
+  AddTarget.category = null;
+  AddTarget.day = null;
+  await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => const _TellPage()));
+}
+
+num _n(dynamic v) {
+  final x = v is num ? v : num.tryParse('${v ?? ''}');
+  return (x != null && x.isFinite && x >= 0) ? x : 0;
+}
+
+class _Row {
+  String name;
+  num grams, kcal, p, c, f, fiber, sugar, sodium;
+  bool changed;
+  _Row(this.name, {this.grams = 0, this.kcal = 0, this.p = 0, this.c = 0, this.f = 0, this.fiber = 0, this.sugar = 0, this.sodium = 0, this.changed = false});
+
+  factory _Row.fromAi(Map it) => _Row(
+        '${it['name'] ?? 'Food'}',
+        grams: _n(it['grams']).round(),
+        kcal: _n(it['calories']).round(),
+        p: _n(it['protein_g']),
+        c: _n(it['carbs_g']),
+        f: _n(it['fat_g']),
+        fiber: _n(it['fiber_g']),
+        sugar: _n(it['sugar_g']),
+        sodium: _n(it['sodium_mg']),
+      );
+
+  factory _Row.fromMeal(Meal m) => _Row(m.name, kcal: m.calories, p: m.protein, c: m.carbs, f: m.fat, fiber: m.fiber, sugar: m.sugar, sodium: m.sodium);
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'grams': grams,
+        'calories': kcal,
+        'protein_g': p,
+        'carbs_g': c,
+        'fat_g': f,
+        'fiber_g': fiber,
+        'sugar_g': sugar,
+        'sodium_mg': sodium,
+      };
+
+  String get key => '${name.toLowerCase()}|${kcal.round()}';
+}
+
+class _TellPage extends StatefulWidget {
+  const _TellPage();
+  @override
+  State<_TellPage> createState() => _TellPageState();
+}
+
+class _TellPageState extends State<_TellPage> {
+  final input = TextEditingController();
+  final scroll = ScrollController();
+  var rows = <_Row>[];
+  final said = <String>[];
+  Map<String, Uint8List>? pending; // photo attached but not sent yet
+  Uint8List? thumb; // first photo, kept with the meal
+  var category = AddTarget.categoryNow;
+  var openCat = false, busy = false;
+  String? error, note;
+  var fixing = <Meal>[];
+
+  @override
+  void dispose() {
+    input.dispose();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  void _toEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (scroll.hasClients) scroll.animateTo(scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+    });
+  }
+
+  Future<void> _pickPhoto() async {
+    if (busy) return;
+    final source = await showSheet<ImageSource>(context, title: 'Add a photo', builder: (ctx, _) {
+      Widget way(IconData icon, String label, ImageSource s) => Expanded(
+            child: AppCard(
+              margin: EdgeInsets.zero,
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              onTap: () => Navigator.pop(ctx, s),
+              child: Column(children: [
+                Icon(icon, color: pal.accent, size: 26),
+                const SizedBox(height: 6),
+                Text(label, style: inter(13, w: FontWeight.w600)),
+              ]),
+            ),
+          );
+      return Row(children: [
+        way(Icons.photo_camera_outlined, 'Camera', ImageSource.camera),
+        const SizedBox(width: 10),
+        way(Icons.photo_library_outlined, 'Gallery', ImageSource.gallery),
+      ]);
+    });
+    if (source == null) return;
+    final x = await ImagePicker().pickImage(source: source, maxWidth: 1600, maxHeight: 1600);
+    if (x == null || !mounted) return;
+    try {
+      final pics = await compute(prepareAiPhoto, await x.readAsBytes());
+      if (mounted) setState(() => pending = pics);
+    } catch (_) {
+      if (mounted) setState(() => error = 'Couldn’t read that photo. Try another one.');
+    }
+  }
+
+  Future<void> _send() async {
+    final words = input.text.trim();
+    final photo = pending;
+    if (busy || (words.isEmpty && photo == null)) return;
+    if (!await ensureAiConsent(context)) return;
+    if (!mounted) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    final body = <String, dynamic>{};
+    if (photo != null) {
+      body['image'] = base64Encode(photo['send']!);
+      body['mime'] = 'image/jpeg';
+    }
+    if (words.isNotEmpty) body['text'] = words;
+    if (rows.isNotEmpty) {
+      body['items'] = [for (final r in rows) r.toJson()];
+      body['text'] = words.isEmpty ? 'Also add what is in the photo.' : words;
+    }
+    final r = await aiRequest(body);
+    if (!mounted) return;
+    if (r.error != null) {
+      setState(() {
+        busy = false;
+        error = r.error;
+      });
+      return;
+    }
+    final list = r.data!['items'];
+    final next = list is List ? [for (final it in list.whereType<Map>()) _Row.fromAi(it)] : <_Row>[];
+    if (next.isEmpty) {
+      setState(() {
+        busy = false;
+        error = 'Couldn’t spot any food in that. Try saying it another way.';
+      });
+      return;
+    }
+    final before = {for (final o in rows) o.key};
+    if (before.isNotEmpty) {
+      for (final n in next) {
+        n.changed = !before.contains(n.key);
+      }
+    }
+    setState(() {
+      rows = next;
+      busy = false;
+      if (words.isNotEmpty) said.add(words);
+      if (photo != null) {
+        said.add('📷 Photo');
+        thumb ??= photo['thumb'];
+      }
+      note = '${r.data!['note'] ?? ''}'.trim();
+      pending = null;
+      input.clear();
+    });
+    buzz();
+    _toEnd();
+  }
+
+  void _loadSlot(String name, List<Meal> items) {
+    setState(() {
+      fixing = items;
+      rows = [for (final m in items) _Row.fromMeal(m)];
+      category = items.first.category ?? category;
+      said.clear();
+      note = 'Fixing what you logged for ${name.toLowerCase()}. Tell me what to change.';
+    });
+  }
+
+  double _sum(num Function(_Row r) pick) {
+    var t = 0.0;
+    for (final r in rows) {
+      t += pick(r);
+    }
+    return t;
+  }
+
+  void _log() {
+    if (rows.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final stamp = fixing.isNotEmpty ? fixing.first.loggedAt : stampForDay(AddTarget.dayNow, now);
+    String? photoId;
+    for (final m in fixing) {
+      if (m.photoId != null) {
+        photoId = m.photoId;
+        break;
+      }
+    }
+    if (thumb != null) {
+      photoId = newId('p');
+      store.addPhoto(photoId, thumb!);
+    }
+    final removed = [...fixing];
+    store.meals.removeWhere((m) => removed.any((o) => o.id == m.id));
+    final added = <Meal>[];
+    for (final r in rows) {
+      added.add(Meal(
+        id: newId('m'),
+        name: r.name.trim().isEmpty ? 'Food' : r.name.trim(),
+        calories: r.kcal.round(),
+        protein: r.p.round(),
+        carbs: r.c.round(),
+        fat: r.f.round(),
+        fiber: r.fiber.round(),
+        sugar: r.sugar.round(),
+        sodium: r.sodium.round(),
+        category: category,
+        loggedAt: stamp,
+        photoId: photoId,
+      ));
+    }
+    store.meals.addAll(added);
+    store.setGroupCollapsed(category, false);
+    store.save();
+    buzz();
+    final kcal = _sum((r) => r.kcal).round();
+    final label = categoryLabel(category);
+    final fixed = removed.isNotEmpty;
+    Navigator.pop(context);
+    toast(fixed ? '$label updated · ${commas(kcal)} kcal' : '$label logged · ${commas(kcal)} kcal', action: 'Undo', onAction: () {
+      store.meals.removeWhere((m) => added.any((a) => a.id == m.id));
+      store.meals.addAll(removed);
+      store.save();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fix = fixing.isNotEmpty;
+    return Scaffold(
+      backgroundColor: pal.bg,
+      appBar: AppBar(
+        backgroundColor: pal.bg,
+        foregroundColor: pal.text,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        title: Text('Tell Savior', style: osw(21)),
+      ),
+      body: Column(children: [
+        Expanded(
+          child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), children: [
+            if (rows.isEmpty && !busy) _empty(),
+            for (final s in said)
+              Align(
+                alignment: Alignment.centerRight,
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8, left: 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(color: pal.accentDim, borderRadius: BorderRadius.circular(16)),
+                  child: Text(s, style: inter(14)),
+                ),
+              ),
+            if (busy)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Row(children: [
+                  SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: pal.accent)),
+                  const SizedBox(width: 12),
+                  Text('Working it out…', style: inter(14, color: pal.dim)),
+                ]),
+              ),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(error!, style: inter(13.5, color: pal.danger)),
+              ),
+            if (rows.isNotEmpty) _card(fix),
+          ]),
+        ),
+        _bar(),
+      ]),
+    );
+  }
+
+  Widget _empty() {
+    final today = store.mealsForDay(todayKey());
+    final slots = [
+      for (final (name, ids) in logSlots)
+        if (today.any((m) => ids.contains(m.category))) (name, today.where((m) => ids.contains(m.category)).toList()),
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 28),
+      Icon(Icons.auto_awesome, color: pal.accent, size: 28),
+      const SizedBox(height: 12),
+      Text('What did you eat?', style: osw(28)),
+      const SizedBox(height: 6),
+      Text('Type it, add a photo, or both. I’ll work out the calories.', style: inter(14.5, color: pal.dim, height: 1.4)),
+      const SizedBox(height: 18),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final s in ['nasi lemak with fried chicken and teh tarik', '2 roti canai and a kopi o'])
+          Pill(s, active: false, onTap: () => setState(() => input.text = s)),
+      ]),
+      if (slots.isNotEmpty) ...[
+        const SizedBox(height: 26),
+        sectionLabel('Fix something you logged'),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final (name, items) in slots) Pill('$name · ${commas(totalsFor(items).calories)}', active: false, onTap: () => _loadSlot(name, items)),
+        ]),
+      ],
+    ]);
+  }
+
+  Widget _card(bool fix) {
+    final kcal = _sum((r) => r.kcal).round();
+    final p = _sum((r) => r.p).round(), c = _sum((r) => r.c).round(), f = _sum((r) => r.f).round();
+    final label = categoryLabel(category);
+    return AppCard(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        InkWell(
+          onTap: () => setState(() => openCat = !openCat),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(children: [
+              Text(label, style: osw(19)),
+              Icon(openCat ? Icons.expand_less : Icons.expand_more, size: 20, color: pal.dim),
+              const Spacer(),
+              Text('Change meal', style: inter(12, color: pal.accent, w: FontWeight.w600)),
+            ]),
+          ),
+        ),
+        if (openCat)
+          Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 4),
+            child: Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final m in mealCategories)
+                Pill(m.label, active: m.id == category, onTap: () => setState(() {
+                      category = m.id;
+                      openCat = false;
+                    })),
+            ]),
+          ),
+        const SizedBox(height: 6),
+        for (final r in rows)
+          Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(color: r.changed ? pal.accentDim : pal.panel2, borderRadius: BorderRadius.circular(14)),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(r.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: inter(14.5, w: FontWeight.w600)),
+                  Text(r.grams > 0 ? '${r.grams.round()} g' : 'portion as logged', style: inter(12, color: pal.dim)),
+                ]),
+              ),
+              if (r.changed)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Text('Updated', style: inter(11, color: pal.accent, w: FontWeight.w700)),
+                ),
+              Text('${r.kcal.round()}', style: inter(14.5, w: FontWeight.w600)),
+            ]),
+          ),
+        const SizedBox(height: 8),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Text(commas(kcal), style: osw(30, color: pal.accent)),
+          Text(' kcal', style: inter(14, color: pal.dim)),
+          const Spacer(),
+          macroLine(p, c, f, size: 12.5),
+        ]),
+        if (note != null && note!.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(note!, style: inter(12.5, color: pal.dim)),
+        ],
+        const SizedBox(height: 14),
+        PrimaryButton(fix ? 'Save changes · ${commas(kcal)} kcal' : 'Log to $label · ${commas(kcal)} kcal', onTap: busy ? null : _log),
+        const SizedBox(height: 8),
+        Text('Estimates. If something is off, tell me below.', textAlign: TextAlign.center, style: inter(11.5, color: pal.faint)),
+      ]),
+    );
+  }
+
+  Widget _bar() {
+    final p = pending;
+    return Material(
+      color: pal.panel,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (p != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                child: Row(children: [
+                  ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(p['thumb']!, width: 48, height: 48, fit: BoxFit.cover)),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text('Photo added', style: inter(13, color: pal.dim))),
+                  IconButton(tooltip: 'Remove photo', onPressed: () => setState(() => pending = null), icon: Icon(Icons.close, size: 18, color: pal.dim)),
+                ]),
+              ),
+            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              IconButton(tooltip: 'Add a photo', onPressed: busy ? null : _pickPhoto, icon: Icon(Icons.photo_camera_outlined, color: pal.accent)),
+              Expanded(
+                child: TextField(
+                  controller: input,
+                  minLines: 1,
+                  maxLines: 4,
+                  maxLength: 400,
+                  textCapitalization: TextCapitalization.sentences,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _send(),
+                  onChanged: (_) => setState(() {}),
+                  style: inter(15),
+                  decoration: fieldDeco(rows.isEmpty ? 'Tell me what you ate…' : 'Fix it: no chicken, add sambal egg…').copyWith(counterText: ''),
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton.filled(
+                tooltip: 'Send',
+                style: IconButton.styleFrom(backgroundColor: pal.accent, foregroundColor: pal.onAccent, fixedSize: const Size(46, 46)),
+                onPressed: (busy || (input.text.trim().isEmpty && pending == null)) ? null : _send,
+                icon: const Icon(Icons.arrow_upward),
+              ),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+}

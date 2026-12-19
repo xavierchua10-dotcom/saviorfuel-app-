@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'foods.dart';
 import 'meal_sheet.dart';
 import 'store.dart';
+import 'tell.dart';
 import 'ui.dart';
 
 /// The rows on the Log tab, in the order of the day.
@@ -76,6 +77,16 @@ class _LogTabState extends State<LogTab> {
             const SizedBox(width: 12),
             macro('Fat', t.fat, g['fat']!, pal.fat),
           ]),
+        ]),
+      ),
+      AppCard(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        onTap: () => openTellSavior(context),
+        child: Row(children: [
+          Icon(Icons.auto_awesome, size: 20, color: pal.accent),
+          const SizedBox(width: 12),
+          Expanded(child: Text('Tell me what you ate…', style: inter(15, color: pal.dim))),
+          Icon(Icons.photo_camera_outlined, size: 20, color: pal.dim),
         ]),
       ),
       AppCard(

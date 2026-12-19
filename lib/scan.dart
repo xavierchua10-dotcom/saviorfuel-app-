@@ -25,9 +25,48 @@ int? aiLeft() {
   return (v is Map && v['day'] == _utcDay() && v['n'] is num) ? (v['n'] as num).toInt() : null;
 }
 
-void _setAiLeft(int n) {
+void setAiLeft(int n) {
   store.appSettings['aiLeft'] = {'day': _utcDay(), 'n': n};
   store.save(sync: false);
+}
+
+/// One-time "send to Google's Gemini?" question, shared by every AI entry point.
+Future<bool> ensureAiConsent(BuildContext context) async {
+  if (store.appSettings['aiScanConsent'] == true) return true;
+  final ok = await confirmSheet(context,
+      title: 'Use AI food scan?',
+      note: 'This sends your photo or text to Google’s Gemini AI to estimate what’s in it. The server doesn’t store it; a small thumbnail stays on this phone with your meal.',
+      confirmLabel: 'Continue',
+      cancelLabel: 'Not now',
+      soft: true);
+  if (!ok) return false;
+  store.appSettings['aiScanConsent'] = true;
+  store.save(sync: false);
+  return true;
+}
+
+/// Sends one request to the AI Worker (photo and/or text, optionally with the
+/// list to correct). Returns the answer, or a short message saying what went wrong.
+Future<({Map? data, String? error})> aiRequest(Map<String, dynamic> body) async {
+  try {
+    final res = await http
+        .post(Uri.parse(workerUrl), headers: {'Content-Type': 'application/json', 'Origin': workerOrigin}, body: jsonEncode(body))
+        .timeout(const Duration(seconds: 25));
+    Map data = {};
+    try {
+      data = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
+    } catch (_) {}
+    if (res.statusCode == 200 && data['remainingToday'] is num) setAiLeft((data['remainingToday'] as num).toInt());
+    if (res.statusCode != 200) {
+      if (data['code'] == 'ip_limit') setAiLeft(0);
+      final code = '${data['code'] ?? ''}';
+      return (data: null, error: '${data['error'] ?? 'Request failed (${res.statusCode})'}${code.startsWith('upstream_') ? '\nCode: $code' : ''}');
+    }
+    return (data: data, error: null);
+  } catch (e) {
+    debugPrint('SaviorFuel AI: $e');
+    return (data: null, error: 'Couldn’t reach the AI. Check your connection and try again.');
+  }
 }
 
 /// The "+" sheet: snap, barcode, search, and favourites one tap away.
@@ -149,7 +188,7 @@ class _AiResult {
 }
 
 /// Runs off the UI thread: ~1024px JPEG for the AI, ~480px thumbnail to keep.
-Map<String, Uint8List> _prepare(Uint8List bytes) {
+Map<String, Uint8List> prepareAiPhoto(Uint8List bytes) {
   var src = img.decodeImage(bytes);
   if (src == null) throw Exception('Could not read the photo');
   src = img.bakeOrientation(src);
@@ -309,7 +348,7 @@ class _ScannerPageState extends State<_ScannerPage> with WidgetsBindingObserver 
       stepTimer = Timer(const Duration(milliseconds: 2200), () {
         if (mounted) setState(() => step = 2);
       });
-      final pics = await compute(_prepare, bytes);
+      final pics = await compute(prepareAiPhoto, bytes);
       final res = await http
           .post(Uri.parse(workerUrl),
               headers: {'Content-Type': 'application/json', 'Origin': workerOrigin},
@@ -319,9 +358,9 @@ class _ScannerPageState extends State<_ScannerPage> with WidgetsBindingObserver 
       try {
         data = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
       } catch (_) {}
-      if (res.statusCode == 200 && data['remainingToday'] is num) _setAiLeft((data['remainingToday'] as num).toInt());
+      if (res.statusCode == 200 && data['remainingToday'] is num) setAiLeft((data['remainingToday'] as num).toInt());
       if (res.statusCode != 200) {
-        if (data['code'] == 'ip_limit') _setAiLeft(0);
+        if (data['code'] == 'ip_limit') setAiLeft(0);
         // The Worker says why Google refused; show it so the cause can be found.
         final code = '${data['code'] ?? ''}';
         return _fail('${data['error'] ?? 'Scan failed (${res.statusCode})'}${code.startsWith('upstream_') ? '\nCode: $code' : ''}');
