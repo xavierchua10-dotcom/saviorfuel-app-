@@ -867,9 +867,9 @@ class _ProfileTabState extends State<ProfileTab> {
           ]),
         ),
       ),
-      Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [tile(0), const SizedBox(width: 12), tile(1)]),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [tile(0), const SizedBox(width: 12), tile(1)]),
       const SizedBox(height: 12),
-      Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [tile(2), const SizedBox(width: 12), tile(3)]),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [tile(2), const SizedBox(width: 12), tile(3)]),
       const SizedBox(height: 20),
       Center(child: Text('SaviorFuel · © 2026 Xavier Chua (Savior)', style: inter(11, color: pal.faint))),
     ]);
