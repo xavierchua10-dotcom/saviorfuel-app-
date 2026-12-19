@@ -785,18 +785,68 @@ class _ProfileTabState extends State<ProfileTab> {
 
     final goal = store.goals['calories']!;
     final rows = [
-      ('plan', 'My plan', '${commas(goal)} kcal a day'),
-      ('look', 'Look', _lookName()),
-      ('data', 'Your data', 'Export and import'),
-      ('help', 'Help', 'Sources and privacy'),
+      ('plan', 'My plan', '${commas(goal)} kcal a day', Icons.flag_outlined),
+      ('look', 'Look', _lookName(), Icons.palette_outlined),
+      ('data', 'Your data', 'Export and import', Icons.folder_outlined),
+      ('help', 'Help', 'Sources and privacy', Icons.help_outline),
     ];
+    final name = '${store.appSettings['name'] ?? ''}'.trim();
+    final streak = store.streak(store.dayStats());
+
+    Widget tile(int i) => Expanded(
+          child: SoftCard(
+            margin: EdgeInsets.zero,
+            padding: const EdgeInsets.all(16),
+            onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ProfileTab(section: rows[i].$1))),
+            child: SizedBox(
+              height: 100,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(color: pal.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(14)),
+                  child: Icon(rows[i].$4, color: pal.accent, size: 24),
+                ),
+                const Spacer(),
+                Text(rows[i].$2, style: osw(17)),
+                Text(rows[i].$3, maxLines: 1, overflow: TextOverflow.ellipsis, style: inter(12, color: pal.dim)),
+              ]),
+            ),
+          ),
+        );
 
     return ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 24), children: [
-      Text('Profile', style: osw(30)),
-      const SizedBox(height: 10),
+      Text('Profile', style: osw(34, height: 1.1)),
+      const SizedBox(height: 12),
+      SoftCard(
+        padding: const EdgeInsets.fromLTRB(16, 16, 12, 16),
+        onTap: () => _editName(context),
+        child: Row(children: [
+          Container(
+            width: 56,
+            height: 56,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: pal.accent, borderRadius: BorderRadius.circular(18)),
+            child: Text(name.isEmpty ? 'S' : name.substring(0, 1).toUpperCase(), style: osw(26, color: pal.onAccent)),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(name.isEmpty ? 'Add your name' : name, maxLines: 1, overflow: TextOverflow.ellipsis, style: osw(22)),
+              Text('${commas(goal)} kcal goal${streak.current > 0 ? ' · ${streak.current}-day streak' : ''}', style: inter(13, color: pal.dim)),
+            ]),
+          ),
+          IconButton(
+            tooltip: 'Share my profile',
+            onPressed: shareProfile,
+            style: IconButton.styleFrom(backgroundColor: pal.accent.withValues(alpha: 0.14), foregroundColor: pal.accent, fixedSize: const Size(44, 44)),
+            icon: const Icon(Icons.ios_share, size: 20),
+          ),
+        ]),
+      ),
       ListenableBuilder(
         listenable: cloud,
-        builder: (context, _) => AppCard(
+        builder: (context, _) => SoftCard(
           padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
           onTap: () => cloud.signedIn ? openAccount(context) : openSignIn(context),
           child: Row(children: [
@@ -817,29 +867,11 @@ class _ProfileTabState extends State<ProfileTab> {
           ]),
         ),
       ),
-      AppCard(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Column(children: [
-          for (var i = 0; i < rows.length; i++) ...[
-            if (i > 0) Divider(height: 1, color: pal.panel2, indent: 16, endIndent: 16),
-            InkWell(
-              onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ProfileTab(section: rows[i].$1))),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                child: Row(children: [
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(rows[i].$2, style: osw(18)),
-                      Text(rows[i].$3, style: inter(13, color: pal.dim)),
-                    ]),
-                  ),
-                  Icon(Icons.chevron_right, color: pal.dim),
-                ]),
-              ),
-            ),
-          ],
-        ]),
-      ),
+      Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [tile(0), const SizedBox(width: 12), tile(1)]),
+      const SizedBox(height: 12),
+      Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [tile(2), const SizedBox(width: 12), tile(3)]),
+      const SizedBox(height: 20),
+      Center(child: Text('SaviorFuel · © 2026 Xavier Chua (Savior)', style: inter(11, color: pal.faint))),
     ]);
   }
 }

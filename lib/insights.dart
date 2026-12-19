@@ -55,7 +55,7 @@ class InsightsTab extends StatefulWidget {
 }
 
 class _InsightsTabState extends State<InsightsTab> {
-  bool weekSplit = false, more = false;
+  bool weekSplit = false, month = false;
 
   @override
   Widget build(BuildContext context) {
@@ -76,7 +76,7 @@ class _InsightsTabState extends State<InsightsTab> {
         );
 
     Widget tile(String value, String note) => Expanded(
-          child: AppCard(
+          child: SoftCard(
             margin: EdgeInsets.zero,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(value, style: osw(30)),
@@ -86,9 +86,10 @@ class _InsightsTabState extends State<InsightsTab> {
         );
 
     return ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 24), children: [
-      Text('Insights', style: osw(30)),
-      const SizedBox(height: 10),
-      AppCard(
+      Text('Insights', style: osw(34, height: 1.1)),
+      const SizedBox(height: 12),
+      if (store.meals.isNotEmpty) _streakCard(streak),
+      SoftCard(
         padding: const EdgeInsets.all(18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text.rich(TextSpan(children: [TextSpan(text: 'This week ', style: osw(18)), TextSpan(text: 'average a day', style: inter(13, color: pal.dim))])),
@@ -106,26 +107,108 @@ class _InsightsTabState extends State<InsightsTab> {
       ),
       const SizedBox(height: 12),
       _weightCard(context),
-      if (store.meals.isNotEmpty)
-        AppCard(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          onTap: () => setState(() => more = !more),
-          child: Row(children: [
-            Expanded(child: Text('More details', style: osw(18))),
-            Icon(more ? Icons.expand_less : Icons.expand_more, color: pal.dim),
-          ]),
-        ),
-      if (more && store.meals.isNotEmpty) ...[
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Text('Best streak ${streak.best} ${streak.best == 1 ? 'day' : 'days'}', textAlign: TextAlign.center, style: inter(13, color: pal.dim)),
-        ),
+      if (store.meals.isNotEmpty) ...[
+        _caloriesCard(),
         if (week.logged.isNotEmpty) _mealSplitCard(week),
-        _weekCard(week),
         _topFoods(),
         if (week.logged.isNotEmpty) PrimaryButton('Share my week', onTap: () => shareWeek()),
       ],
     ]);
+  }
+
+  Widget _streakCard(({int current, int best}) streak) => SoftCard(
+        padding: const EdgeInsets.all(18),
+        child: Row(children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: const BoxDecoration(color: Color(0xFFFFF0B8), shape: BoxShape.circle),
+            child: const Icon(Icons.local_fire_department, color: Color(0xFFE8890C), size: 30),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${streak.current} ${streak.current == 1 ? 'day' : 'days'}', style: osw(28)),
+              Text('logging in a row · best ${streak.best}', style: inter(13, color: pal.dim)),
+            ]),
+          ),
+        ]),
+      );
+
+  /// Calories a day: the last 7 or 30 days, with the goal line and where the calories came from.
+  Widget _caloriesCard() {
+    final goal = store.goals['calories']!.toDouble();
+    final n = month ? 30 : 7;
+    final days = [
+      for (var i = n - 1; i >= 0; i--)
+        () {
+          final k = dateKeyDaysAgo(i);
+          final ms = store.mealsForDay(k);
+          return DayTotal(k, weekdayShort[dateOfKey(k).weekday - 1], totalsFor(ms), ms.isNotEmpty, i == 0);
+        }(),
+    ];
+    final maxV = [goal * 1.15, days.fold<double>(0, (m, d) => max(m, d.t.calories)), 1.0].reduce(max);
+    final p = days.fold<double>(0, (s, d) => s + d.t.protein) * 4;
+    final c = days.fold<double>(0, (s, d) => s + d.t.carbs) * 4;
+    final f = days.fold<double>(0, (s, d) => s + d.t.fat) * 9;
+    final sum = p + c + f;
+    const h = 120.0;
+    return SoftCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: Text('Calories a day', style: osw(18))),
+          Seg(options: const {'w': 'WEEK', 'm': 'MONTH'}, value: month ? 'm' : 'w', onChanged: (v) => setState(() => month = v == 'm')),
+        ]),
+        if (goal > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Goal ${commas(goal)}', style: mono(11))),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: h + 40,
+          child: Stack(children: [
+            if (goal > 0) Positioned(left: 0, right: 0, top: 18 + h - goal / maxV * h, child: Container(height: 1.5, color: pal.faint.withValues(alpha: 0.5))),
+            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              for (var i = 0; i < days.length; i++)
+                Expanded(
+                  child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    if (!month && days[i].logged) Text('${days[i].t.calories.round()}', style: mono(9.5, color: pal.text)),
+                    const SizedBox(height: 3),
+                    Container(
+                      width: month ? 5 : 24,
+                      height: days[i].logged ? max(5.0, days[i].t.calories / maxV * h) : 5,
+                      decoration: BoxDecoration(
+                        color: !days[i].logged ? pal.panel3 : (goal > 0 && days[i].t.calories > goal * 1.1 ? pal.danger : (days[i].isToday ? pal.accent : pal.accent.withValues(alpha: 0.5))),
+                        borderRadius: BorderRadius.circular(month ? 3 : 8),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(month ? (i % 5 == 4 || days[i].isToday ? '${dateOfKey(days[i].key).day}' : '') : (days[i].isToday ? 'Today' : days[i].label), maxLines: 1, softWrap: false, overflow: TextOverflow.visible, style: inter(10.5, color: days[i].isToday ? pal.accent : pal.dim)),
+                  ]),
+                ),
+            ]),
+          ]),
+        ),
+        if (sum > 0) ...[
+          Divider(color: pal.line, height: 26),
+          Text('Where it came from', style: osw(15)),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(
+              height: 12,
+              child: Row(children: [
+                for (final (v, col) in [(p, pal.protein), (c, pal.carbs), (f, pal.fat)])
+                  if (v > 0) Expanded(flex: max(1, v.round()), child: ColoredBox(color: col)),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+            for (final (l, v, col) in [('Protein', p, pal.proteinText), ('Carbs', c, pal.carbs), ('Fat', f, pal.fat)])
+              Text('$l ${(v / sum * 100).round()}%', style: inter(12, color: col, w: FontWeight.w700)),
+          ]),
+        ],
+      ]),
+    );
   }
 
   Widget _weightCard(BuildContext context) {
@@ -145,7 +228,7 @@ class _InsightsTabState extends State<InsightsTab> {
           FilledButton(style: FilledButton.styleFrom(backgroundColor: pal.accent.withValues(alpha: 0.18), elevation: 0), onPressed: () => openWeightSheet(context), child: Text(button, style: inter(13, color: pal.accent, w: FontWeight.w700))),
         ]);
 
-    if (all.isEmpty) return AppCard(child: head('–', 'Add your weight to see your trend.', '+ Add weight'));
+    if (all.isEmpty) return SoftCard(child: head('–', 'Add your weight to see your trend.', '+ Add weight'));
     final cutoff = dateKeyDaysAgo(56);
     var pts = all.where((p) => p.key.compareTo(cutoff) >= 0).toList();
     if (pts.length < 2) pts = all.sublist(max(0, all.length - 8));
@@ -158,7 +241,7 @@ class _InsightsTabState extends State<InsightsTab> {
       final d = ((conv(cur.value) - conv(first.value)) * 10).round() / 10;
       note = d == 0 ? 'No change in $span' : '${d < 0 ? '↓' : '↑'} ${d.abs().toStringAsFixed(1)} $unit in $span';
     }
-    return AppCard(
+    return SoftCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         head('${tidyNum((conv(cur.value) * 10).round() / 10)}', note, '+ Log weight'),
         if (pts.length >= 2) ...[
@@ -193,7 +276,7 @@ class _InsightsTabState extends State<InsightsTab> {
     ];
     final other = meals.where((m) => !mealCategories.any((c) => c.id == m.category)).toList();
     if (other.isNotEmpty) rows.add(('other', 'Other', other));
-    return AppCard(
+    return SoftCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(child: Text('By meal', style: osw(18))),
@@ -245,76 +328,12 @@ class _InsightsTabState extends State<InsightsTab> {
     );
   }
 
-  Widget _weekCard(WeekData week) {
-    final goal = store.goals['calories']!.toDouble();
-    final maxV = [goal * 1.15, week.highest, 1.0].reduce(max);
-    final p = week.days.fold<double>(0, (s, d) => s + d.t.protein) * 4;
-    final c = week.days.fold<double>(0, (s, d) => s + d.t.carbs) * 4;
-    final f = week.days.fold<double>(0, (s, d) => s + d.t.fat) * 9;
-    final sum = p + c + f;
-    const h = 120.0;
-    return AppCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Expanded(child: Text('This week', style: osw(18))),
-          if (goal > 0) Text('Goal ${commas(goal)}', style: mono(11)),
-        ]),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: h + 40,
-          child: Stack(children: [
-            if (goal > 0) Positioned(left: 0, right: 0, top: 18 + h - goal / maxV * h, child: Container(height: 1.5, color: pal.faint.withValues(alpha: 0.5))),
-            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              for (final d in week.days)
-                Expanded(
-                  child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                    if (d.logged) Text('${d.t.calories.round()}', style: mono(9.5, color: pal.text)),
-                    const SizedBox(height: 3),
-                    Container(
-                      width: 24,
-                      height: d.logged ? max(5.0, d.t.calories / maxV * h) : 5,
-                      decoration: BoxDecoration(
-                        color: !d.logged ? pal.panel3 : (goal > 0 && d.t.calories > goal * 1.1 ? pal.danger : pal.accent),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(d.isToday ? 'Today' : d.label, style: inter(10.5, color: d.isToday ? pal.accent : pal.dim)),
-                  ]),
-                ),
-            ]),
-          ]),
-        ),
-        if (sum > 0) ...[
-          Divider(color: pal.line, height: 26),
-          Text('Where it came from', style: osw(15)),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: SizedBox(
-              height: 12,
-              child: Row(children: [
-                for (final (v, col) in [(p, pal.protein), (c, pal.carbs), (f, pal.fat)])
-                  if (v > 0) Expanded(flex: max(1, v.round()), child: ColoredBox(color: col)),
-              ]),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-            for (final (l, v, col) in [('Protein', p, pal.proteinText), ('Carbs', c, pal.carbs), ('Fat', f, pal.fat)])
-              Text('$l ${(v / sum * 100).round()}%', style: inter(12, color: col, w: FontWeight.w700)),
-          ]),
-        ],
-      ]),
-    );
-  }
-
   Widget _topFoods() {
     final top = topFoods();
     if (top.isEmpty) return const SizedBox();
-    return AppCard(
+    return SoftCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('TOP FOODS', style: mono(11, spacing: 2, w: FontWeight.w700)),
+        Text('Top foods', style: osw(18)),
         for (final f in top)
           Padding(
             padding: const EdgeInsets.only(top: 10),

@@ -223,6 +223,30 @@ class AppCard extends StatelessWidget {
       );
 }
 
+/// The roomy card used on History, Insights and Profile: no border, a soft shadow in light themes.
+class SoftCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding, margin;
+  final VoidCallback? onTap;
+  const SoftCard({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.margin = const EdgeInsets.only(bottom: 12), this.onTap});
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: margin,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: pal.light ? const [BoxShadow(color: Color(0x0F14201A), blurRadius: 2, offset: Offset(0, 1)), BoxShadow(color: Color(0x172D7D1C), blurRadius: 24, offset: Offset(0, 8))] : null,
+          ),
+          child: Material(
+            color: pal.panel,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: pal.light ? BorderSide.none : BorderSide(color: pal.line)),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
+          ),
+        ),
+      );
+}
+
 class Pill extends StatelessWidget {
   final String label;
   final bool active;
