@@ -178,6 +178,48 @@ Future<bool> confirmSheet(
   return r == true;
 }
 
+/// Squish: whatever is tapped shrinks a little while pressed and eases back when let go.
+class Squish extends StatefulWidget {
+  final Widget child;
+  final double scale;
+  const Squish({super.key, required this.child, this.scale = 0.93});
+  @override
+  State<Squish> createState() => _SquishState();
+}
+
+class _SquishState extends State<Squish> {
+  bool down = false;
+  Offset? start;
+
+  void _release() {
+    // Hold the squish a moment so a quick tap is still seen.
+    Future<void>.delayed(const Duration(milliseconds: 70), () {
+      if (mounted && down) setState(() => down = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (e) {
+          start = e.position;
+          setState(() => down = true);
+        },
+        onPointerMove: (e) {
+          // Scrolling or dragging: let go of the squish.
+          if (down && start != null && (e.position - start!).distance > 12) setState(() => down = false);
+        },
+        onPointerUp: (_) => _release(),
+        onPointerCancel: (_) => setState(() => down = false),
+        child: AnimatedScale(
+          scale: down ? widget.scale : 1,
+          duration: Duration(milliseconds: down ? 80 : 160),
+          curve: Curves.easeOut,
+          child: widget.child,
+        ),
+      );
+}
+
 class PrimaryButton extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
@@ -185,7 +227,8 @@ class PrimaryButton extends StatelessWidget {
   final IconData? icon;
   const PrimaryButton(this.label, {super.key, this.onTap, this.color, this.textColor, this.icon});
   @override
-  Widget build(BuildContext context) => SizedBox(
+  Widget build(BuildContext context) => Squish(
+      child: SizedBox(
         width: double.infinity,
         child: FilledButton(
           style: FilledButton.styleFrom(
@@ -203,7 +246,7 @@ class PrimaryButton extends StatelessWidget {
                   Text(label, style: osw(16, color: textColor ?? pal.onAccent, spacing: 0.6)),
                 ]),
         ),
-      );
+      ));
 }
 
 class AppCard extends StatelessWidget {
@@ -212,7 +255,8 @@ class AppCard extends StatelessWidget {
   final VoidCallback? onTap;
   const AppCard({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.margin = const EdgeInsets.only(bottom: 12), this.onTap});
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) {
+    final card = Padding(
         padding: margin,
         child: Material(
           color: pal.panel,
@@ -221,6 +265,8 @@ class AppCard extends StatelessWidget {
           child: InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
         ),
       );
+    return onTap == null ? card : Squish(child: card);
+  }
 }
 
 /// The roomy card used on History, Insights and Profile: no border, a soft shadow in light themes.
@@ -230,7 +276,8 @@ class SoftCard extends StatelessWidget {
   final VoidCallback? onTap;
   const SoftCard({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.margin = const EdgeInsets.only(bottom: 12), this.onTap});
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) {
+    final card = Padding(
         padding: margin,
         child: DecoratedBox(
           decoration: BoxDecoration(
@@ -245,6 +292,8 @@ class SoftCard extends StatelessWidget {
           ),
         ),
       );
+    return onTap == null ? card : Squish(child: card);
+  }
 }
 
 class Pill extends StatelessWidget {
@@ -253,7 +302,9 @@ class Pill extends StatelessWidget {
   final VoidCallback onTap;
   const Pill(this.label, {super.key, required this.active, required this.onTap});
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) => Squish(
+      scale: 0.9,
+      child: Material(
         color: active ? pal.accent : pal.panel2,
         borderRadius: BorderRadius.circular(999),
         child: InkWell(
@@ -264,7 +315,7 @@ class Pill extends StatelessWidget {
             child: Text(label, style: inter(13, w: FontWeight.w600, color: active ? pal.onAccent : pal.text)),
           ),
         ),
-      );
+      ));
 }
 
 /// Segmented two/three way switch.
