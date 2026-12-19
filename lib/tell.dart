@@ -1,12 +1,12 @@
 // SaviorFuel - Copyright (c) 2026 Xavier Chua (Savior). All rights reserved.
 // "Tell Savior": say (or snap) what you ate, then correct it in words.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -16,11 +16,10 @@ import 'scan.dart';
 import 'store.dart';
 import 'ui.dart';
 
-/// With [talk] the voice screen opens straight away.
-Future<void> openTellSavior(BuildContext context, {bool talk = false}) async {
+Future<void> openTellSavior(BuildContext context) async {
   AddTarget.category = null;
   AddTarget.day = null;
-  await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => _TellPage(talk: talk)));
+  await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => const _TellPage()));
 }
 
 num _n(dynamic v) {
@@ -64,11 +63,18 @@ class _Row {
 }
 
 class _TellPage extends StatefulWidget {
-  final bool talk;
-  const _TellPage({this.talk = false});
+  const _TellPage();
   @override
   State<_TellPage> createState() => _TellPageState();
 }
+
+/// Languages you can dictate in: id, name, short code on the chip.
+const _voiceLangs = [
+  ('en', 'English', 'EN'),
+  ('ms', 'Bahasa Melayu', 'BM'),
+  ('zh', '中文 (Chinese)', '中文'),
+  ('ta', 'தமிழ் (Tamil)', 'தமிழ்'),
+];
 
 class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixin {
   final input = TextEditingController();
@@ -82,32 +88,29 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
   String? error, note;
   var fixing = <Meal>[];
 
-  // Voice: talk to Savior and hear it answer.
+  // Dictation: tap the mic, talk, check the words, then send.
   final stt = SpeechToText();
-  final tts = FlutterTts();
-  late final AnimationController pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
-  var talking = false, sttReady = false;
-  var phase = 'idle'; // idle, listen, think, speak, logged
-  var said = '', lastReply = '', voiceNote = '';
+  late final AnimationController wave = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
+  var rec = false, sttReady = false, roundOpen = false, reviewHint = false;
+  var committed = '', partial = '';
+  var emptyRuns = 0, secs = 0;
   var listenStarted = DateTime(2000);
+  Timer? tick;
+  List<LocaleName> locales = [];
+  late String lang = _initialLang();
 
-  @override
-  void initState() {
-    super.initState();
-    tts.setCompletionHandler(() {
-      if (mounted && talking && phase == 'speak') _listen();
-    });
-    tts.setErrorHandler((_) {
-      if (mounted && talking && phase == 'speak') setState(() => phase = 'idle');
-    });
-    if (widget.talk) WidgetsBinding.instance.addPostFrameCallback((_) => _openTalk());
+  static String _initialLang() {
+    final saved = '${store.appSettings['voiceLang'] ?? ''}';
+    if (_voiceLangs.any((l) => l.$1 == saved)) return saved;
+    final sys = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+    return _voiceLangs.any((l) => l.$1 == sys) ? sys : 'en';
   }
 
   @override
   void dispose() {
+    tick?.cancel();
     stt.cancel();
-    tts.stop();
-    pulse.dispose();
+    wave.dispose();
     input.dispose();
     scroll.dispose();
     super.dispose();
@@ -151,18 +154,17 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
     }
   }
 
-  /// Sends what was typed (or [say], when spoken). Returns Savior's reply, or null if it didn't work.
-  Future<String?> _send({String? say}) async {
-    final voice = say != null;
-    final words = (say ?? input.text).trim();
+  Future<void> _send() async {
+    final words = input.text.trim();
     final photo = pending;
-    if (busy || (words.isEmpty && photo == null)) return null;
-    if (!await ensureAiConsent(context)) return null;
-    if (!mounted) return null;
+    if (busy || (words.isEmpty && photo == null)) return;
+    if (!await ensureAiConsent(context)) return;
+    if (!mounted) return;
     FocusScope.of(context).unfocus();
     setState(() {
       busy = true;
       error = null;
+      reviewHint = false;
     });
     final body = <String, dynamic>{'chat': true, 'context': _context(), 'history': _history()};
     if (photo != null) {
@@ -175,13 +177,13 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
       body['text'] = words.isEmpty ? 'Also add what is in the photo.' : words;
     }
     final r = await aiRequest(body);
-    if (!mounted) return null;
+    if (!mounted) return;
     if (r.error != null) {
       setState(() {
         busy = false;
         error = r.error;
       });
-      return null;
+      return;
     }
     final list = r.data!['items'];
     final next = list is List ? [for (final it in list.whereType<Map>()) _Row.fromAi(it)] : <_Row>[];
@@ -191,7 +193,7 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
         busy = false;
         error = 'Couldn’t make that out. Try saying it another way.';
       });
-      return null;
+      return;
     }
     final before = {for (final o in rows) o.key};
     if (before.isNotEmpty) {
@@ -203,7 +205,7 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
     setState(() {
       rows = next;
       busy = false;
-      if (words.isNotEmpty) msgs.add((true, voice ? '🎙 $words' : words));
+      if (words.isNotEmpty) msgs.add((true, words));
       if (photo != null) {
         msgs.add((true, '📷 Photo'));
         thumb ??= photo['thumb'];
@@ -212,39 +214,37 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
       if (extra != null) msgs.add((false, extra));
       note = null;
       pending = null;
-      if (!voice) input.clear();
+      input.clear();
     });
     buzz();
     _toEnd();
-    return reply.isEmpty && next.isNotEmpty ? 'Here’s what I heard.' : reply;
   }
 
-  // ---- Voice
+  // ---- Dictation
 
-  Future<void> _openTalk() async {
-    if (busy) return;
+  String? _localeFor(String l) {
+    const prefs = {
+      'en': ['en_MY', 'en_US', 'en_GB', 'en_AU', 'en_SG'],
+      'ms': ['ms_MY'],
+      'zh': ['zh_CN', 'cmn_Hans_CN', 'zh_TW', 'zh_HK', 'cmn_Hant_TW'],
+      'ta': ['ta_IN', 'ta_MY', 'ta_SG'],
+    };
+    final byNorm = {for (final x in locales) x.localeId.replaceAll('-', '_'): x.localeId};
+    for (final p in prefs[l] ?? const <String>[]) {
+      if (byNorm.containsKey(p)) return byNorm[p];
+    }
+    for (final e in byNorm.entries) {
+      if (e.key == l || e.key.startsWith('${l}_')) return e.value;
+    }
+    return null;
+  }
+
+  String get _langName => _voiceLangs.firstWhere((l) => l.$1 == lang).$2;
+  String get _langCode => _voiceLangs.firstWhere((l) => l.$1 == lang).$3;
+
+  Future<void> _startRec() async {
+    if (busy || rec) return;
     FocusScope.of(context).unfocus();
-    setState(() {
-      talking = true;
-      phase = 'idle';
-      said = '';
-      voiceNote = '';
-    });
-    pulse.repeat();
-    await _listen();
-  }
-
-  void _closeTalk() {
-    stt.cancel();
-    tts.stop();
-    pulse.stop();
-    if (mounted) setState(() => talking = false);
-    _toEnd();
-  }
-
-  Future<void> _listen() async {
-    if (!mounted || !talking) return;
-    await tts.stop();
     if (!sttReady) {
       try {
         sttReady = await stt.initialize(onStatus: _onSttStatus, onError: _onSttError);
@@ -252,110 +252,172 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
         sttReady = false;
       }
       if (!sttReady) {
-        if (mounted) {
-          setState(() {
-            phase = 'idle';
-            voiceNote = 'I can’t use the microphone. Allow it for SaviorFuel in your phone’s Settings, or type instead.';
-          });
-        }
+        if (mounted) setState(() => error = 'I can’t use the microphone. Allow it for SaviorFuel in your phone’s Settings, or type instead.');
         return;
       }
     }
-    if (!mounted || !talking) return;
-    listenStarted = DateTime.now();
+    if (locales.isEmpty) {
+      try {
+        locales = await stt.locales();
+      } catch (_) {}
+    }
+    if (!mounted) return;
     setState(() {
-      phase = 'listen';
-      said = '';
-      voiceNote = '';
+      rec = true;
+      committed = '';
+      partial = '';
+      emptyRuns = 0;
+      secs = 0;
+      error = null;
+      reviewHint = false;
+    });
+    wave.repeat();
+    tick?.cancel();
+    tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && rec) setState(() => secs++);
     });
     buzz();
+    _listenRound();
+  }
+
+  Future<void> _listenRound() async {
+    if (!mounted || !rec) return;
+    final loc = _localeFor(lang);
+    if (loc == null) {
+      _endRec();
+      setState(() => error = 'Your phone can’t do voice typing in $_langName yet. Pick another language, or type instead.');
+      return;
+    }
+    roundOpen = true;
+    listenStarted = DateTime.now();
     try {
       await stt.listen(
         onResult: (r) {
-          if (!mounted || phase != 'listen') return;
-          setState(() => said = r.recognizedWords);
-          if (r.finalResult) _heard();
+          if (!mounted || !rec || !roundOpen) return;
+          setState(() => partial = r.recognizedWords);
+          if (r.finalResult) _roundDone(r.recognizedWords);
         },
-        listenFor: const Duration(seconds: 40),
-        pauseFor: const Duration(seconds: 3),
+        localeId: loc,
+        listenFor: const Duration(seconds: 60),
+        pauseFor: const Duration(seconds: 4),
         listenOptions: SpeechListenOptions(partialResults: true, cancelOnError: true, listenMode: ListenMode.dictation),
       );
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          phase = 'idle';
-          voiceNote = 'The microphone didn’t start. Tap it to try again.';
-        });
+      if (mounted && rec) {
+        _endRec();
+        setState(() => error = 'The microphone didn’t start. Tap it to try again.');
       }
     }
+  }
+
+  /// One stretch of talking ended (a pause). Keep the words and carry on listening.
+  void _roundDone(String words) {
+    if (!roundOpen) return;
+    roundOpen = false;
+    final w = words.trim();
+    if (w.isNotEmpty) {
+      committed = '$committed $w'.trim();
+      emptyRuns = 0;
+    } else {
+      emptyRuns++;
+    }
+    setState(() => partial = '');
+    if (emptyRuns >= 2) {
+      _finishRec();
+      return;
+    }
+    Future<void>.delayed(const Duration(milliseconds: 250), _listenRound);
   }
 
   void _onSttStatus(String status) {
-    if (!mounted || phase != 'listen') return;
-    // A late "done" from the previous round must not end this one.
+    if (!mounted || !rec || !roundOpen) return;
+    // A late "done" from the round before must not end this one.
     if (DateTime.now().difference(listenStarted).inMilliseconds < 800) return;
-    if (status == 'done' || status == 'notListening') _heard();
+    if (status == 'done' || status == 'notListening') _roundDone(partial);
   }
 
   void _onSttError(dynamic e) {
-    if (!mounted || phase != 'listen') return;
+    if (!mounted || !rec) return;
+    if (e.permanent == true && '${e.errorMsg}'.contains('permission')) {
+      _endRec();
+      setState(() => error = 'I can’t use the microphone. Allow it for SaviorFuel in your phone’s Settings, or type instead.');
+      return;
+    }
+    if (roundOpen) _roundDone('');
+  }
+
+  void _endRec() {
+    roundOpen = false;
+    tick?.cancel();
+    wave.stop();
+    stt.cancel();
+    if (mounted) setState(() => rec = false);
+  }
+
+  void _cancelRec() {
+    if (!rec) return;
+    _endRec();
     setState(() {
-      phase = 'idle';
-      voiceNote = 'I didn’t catch that. Tap the mic and try again.';
+      committed = '';
+      partial = '';
     });
   }
 
-  Future<void> _heard() async {
-    if (phase != 'listen') return;
-    final text = said.trim();
-    stt.stop();
+  /// The tick: put what was heard into the text box so it can be checked before sending.
+  void _finishRec() {
+    if (!rec) return;
+    final text = '$committed $partial'.trim();
+    _endRec();
     if (text.isEmpty) {
-      setState(() {
-        phase = 'idle';
-        voiceNote = 'I didn’t catch that. Tap the mic and try again.';
-      });
+      setState(() => error = 'I didn’t hear anything. Tap the mic and try again.');
       return;
     }
-    setState(() => phase = 'think');
-    final reply = await _send(say: text);
-    if (!mounted || !talking) return;
-    if (reply == null) {
-      setState(() {
-        phase = 'idle';
-        voiceNote = error ?? '';
-        error = null;
-      });
-      return;
-    }
+    final cur = input.text.trim();
+    final first = text.substring(0, 1).toUpperCase() + text.substring(1);
     setState(() {
-      lastReply = reply;
-      phase = 'speak';
+      input.text = cur.isEmpty ? first : '$cur $text';
+      input.selection = TextSelection.collapsed(offset: input.text.length);
+      committed = '';
+      partial = '';
+      reviewHint = true;
     });
-    if (reply.isEmpty) {
-      _listen();
-    } else {
-      try {
-        await tts.setLanguage('en-US');
-        await tts.setSpeechRate(0.5);
-        await tts.speak(reply);
-      } catch (_) {
-        if (mounted) _listen();
+    buzz();
+  }
+
+  Future<void> _pickLang() async {
+    final wasRec = rec;
+    if (wasRec) {
+      roundOpen = false;
+      await stt.cancel();
+      if (partial.trim().isNotEmpty) {
+        committed = '$committed $partial'.trim();
+        partial = '';
       }
     }
-  }
-
-  void _orbTap() {
-    switch (phase) {
-      case 'listen':
-        _heard();
-      case 'speak':
-        tts.stop();
-        _listen();
-      case 'think':
-        break;
-      default:
-        _listen();
+    if (!mounted) return;
+    final picked = await showSheet<String>(context, title: 'Voice language', builder: (ctx, _) {
+      return Column(children: [
+        for (final l in _voiceLangs)
+          AppCard(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            onTap: () => Navigator.pop(ctx, l.$1),
+            child: Row(children: [
+              Expanded(child: Text(l.$2, style: inter(15, w: FontWeight.w600))),
+              if (l.$1 == lang) Icon(Icons.check, color: pal.accent),
+            ]),
+          ),
+        Text('Mixing languages? Pick the one you speak most. Food names come out right either way.', style: inter(12.5, color: pal.dim)),
+      ]);
+    });
+    if (picked != null) {
+      lang = picked;
+      store.appSettings['voiceLang'] = picked;
+      store.save(sync: false);
     }
+    if (!mounted) return;
+    setState(() {});
+    if (wasRec && rec) _listenRound();
   }
 
   /// Does what the AI asked for (move logged foods, pick the draft's meal).
@@ -417,7 +479,7 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
   List<Map<String, String>> _history() {
     final recent = msgs.length > 6 ? msgs.sublist(msgs.length - 6) : msgs;
     return [
-      for (final m in recent) {'role': m.$1 ? 'user' : 'pal', 'text': m.$2.startsWith('🎙 ') ? m.$2.substring(3) : m.$2},
+      for (final m in recent) {'role': m.$1 ? 'user' : 'pal', 'text': m.$2},
     ];
   }
 
@@ -439,7 +501,7 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
     return t;
   }
 
-  void _log({bool stay = false}) {
+  void _log() {
     if (rows.isEmpty) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final stamp = fixing.isNotEmpty ? fixing.first.loggedAt : stampForDay(AddTarget.dayNow, now);
@@ -480,22 +542,7 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
     final kcal = _sum((r) => r.kcal).round();
     final label = categoryLabel(category);
     final fixed = removed.isNotEmpty;
-    if (stay) {
-      tts.stop();
-      stt.cancel();
-      setState(() {
-        msgs.add((false, '${fixed ? 'Updated' : 'Logged'} $label · ${commas(kcal)} kcal.'));
-        rows = [];
-        fixing = [];
-        thumb = null;
-        note = null;
-        lastReply = '';
-        said = '';
-        phase = 'logged';
-      });
-    } else {
-      Navigator.pop(context);
-    }
+    Navigator.pop(context);
     toast(fixed ? '$label updated · ${commas(kcal)} kcal' : '$label logged · ${commas(kcal)} kcal', action: 'Undo', onAction: () {
       store.meals.removeWhere((m) => added.any((a) => a.id == m.id));
       store.meals.addAll(removed);
@@ -507,23 +554,20 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
   Widget build(BuildContext context) {
     final fix = fixing.isNotEmpty;
     return PopScope(
-      canPop: !talking,
+      canPop: !rec,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _closeTalk();
+        if (!didPop) _cancelRec();
       },
       child: Scaffold(
       backgroundColor: pal.bg,
-      appBar: talking
-          ? null
-          : AppBar(
-              backgroundColor: pal.bg,
-              foregroundColor: pal.text,
-              surfaceTintColor: Colors.transparent,
-              elevation: 0,
-              title: Text('Tell Savior', style: osw(21)),
-            ),
-      body: Stack(children: [
-        Column(children: [
+      appBar: AppBar(
+        backgroundColor: pal.bg,
+        foregroundColor: pal.text,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        title: Text('Tell Savior', style: osw(21)),
+      ),
+      body: Column(children: [
         Expanded(
           child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), children: [
             if (rows.isEmpty && msgs.isEmpty && !busy) _empty(),
@@ -555,191 +599,8 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
           ]),
         ),
         _bar(),
-        ]),
-        if (talking) Positioned.fill(child: _talkScreen()),
       ]),
     ));
-  }
-
-  Widget _talkScreen() {
-    final label = switch (phase) {
-      'listen' => 'Listening…',
-      'think' => 'Thinking…',
-      'speak' => 'Savior is talking',
-      'logged' => 'Logged',
-      _ => 'Tap to talk',
-    };
-    final hint = phase == 'idle' && said.isEmpty && voiceNote.isEmpty ? 'Say it like you would to a friend: “I had nasi lemak and teh tarik.”' : '';
-    final shown = said.isEmpty ? '' : '“$said${phase == 'listen' ? '…' : ''}”';
-    final kcal = _sum((r) => r.kcal).round();
-    final catLabel = categoryLabel(category);
-    return Material(
-      color: pal.bg,
-      child: SafeArea(
-        child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 12, 0),
-            child: Row(children: [
-              Expanded(child: Text('Talk to Savior', style: osw(22))),
-              IconButton(
-                tooltip: 'Close',
-                onPressed: _closeTalk,
-                style: IconButton.styleFrom(backgroundColor: pal.panel, foregroundColor: pal.text, fixedSize: const Size(44, 44)),
-                icon: const Icon(Icons.close, size: 22),
-              ),
-            ]),
-          ),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: MediaQuery.of(context).size.height * 0.55),
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  const SizedBox(height: 12),
-                  _orb(),
-                  const SizedBox(height: 16),
-                  Text(label, style: osw(26)),
-                  if (shown.isNotEmpty || hint.isNotEmpty || voiceNote.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-                      child: Text(shown.isNotEmpty ? shown : (voiceNote.isNotEmpty ? voiceNote : hint),
-                          textAlign: TextAlign.center, style: inter(shown.isNotEmpty ? 19 : 14.5, color: shown.isNotEmpty ? pal.text : pal.dim, height: 1.4)),
-                    ),
-                  if (phase != 'logged' && phase != 'think' && (lastReply.isNotEmpty || rows.isNotEmpty))
-                    SoftCard(
-                      margin: const EdgeInsets.only(top: 20, bottom: 8),
-                      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        if (lastReply.isNotEmpty) Text(lastReply, style: inter(15, height: 1.4)),
-                        if (rows.isNotEmpty) ...[
-                          if (lastReply.isNotEmpty) Divider(color: pal.panel2, height: 20),
-                          for (final r in rows)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 3),
-                              child: Row(children: [
-                                Expanded(child: Text(r.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: inter(14))),
-                                Text('${r.kcal.round()} kcal', style: inter(14, color: pal.dim)),
-                              ]),
-                            ),
-                          Divider(color: pal.panel2, height: 18),
-                          Row(children: [
-                            Text('Total', style: inter(14, w: FontWeight.w700)),
-                            const Spacer(),
-                            Text('${commas(kcal)} kcal', style: inter(14, w: FontWeight.w700)),
-                          ]),
-                          const SizedBox(height: 14),
-                          PrimaryButton('Log to $catLabel · ${commas(kcal)} kcal', onTap: busy ? null : () => _log(stay: true)),
-                          const SizedBox(height: 8),
-                          SizedBox(
-                            width: double.infinity,
-                            child: TextButton(
-                              onPressed: busy ? null : _listen,
-                              child: Text('Not right? Say it again', style: inter(14, color: pal.accent, w: FontWeight.w700)),
-                            ),
-                          ),
-                        ],
-                      ]),
-                    ),
-                ]),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 18, top: 6),
-            child: Squish(
-              child: Material(
-                color: pal.panel,
-                shape: StadiumBorder(side: BorderSide(color: pal.line)),
-                child: InkWell(
-                  customBorder: const StadiumBorder(),
-                  onTap: _closeTalk,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.keyboard_outlined, size: 22, color: pal.accent),
-                      const SizedBox(width: 8),
-                      Text('Type instead', style: inter(14, w: FontWeight.w600)),
-                    ]),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ]),
-      ),
-    );
-  }
-
-  Widget _orb() {
-    const size = 150.0;
-    final fg = pal.onAccent;
-    Widget inner() {
-      switch (phase) {
-        case 'think':
-          return Row(mainAxisSize: MainAxisSize.min, children: [
-            for (var i = 0; i < 3; i++)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4.5),
-                child: Transform.translate(
-                  offset: Offset(0, -9 * (math.sin(pulse.value * 4 * math.pi - i * 0.8) + 1) / 2),
-                  child: Container(width: 13, height: 13, decoration: BoxDecoration(color: fg, shape: BoxShape.circle)),
-                ),
-              ),
-          ]);
-        case 'speak':
-          return Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: [
-            for (var i = 0; i < 5; i++)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3.5),
-                child: Container(width: 7, height: 10 + 36 * (math.sin(pulse.value * 4 * math.pi + i * 1.1) + 1) / 2, decoration: BoxDecoration(color: fg, borderRadius: BorderRadius.circular(4))),
-              ),
-          ]);
-        case 'logged':
-          return Icon(Icons.check_rounded, size: 70, color: fg);
-        default:
-          return Icon(Icons.mic, size: 62, color: fg);
-      }
-    }
-
-    return SizedBox(
-      width: 220,
-      height: 220,
-      child: AnimatedBuilder(
-        animation: pulse,
-        builder: (context, _) => Stack(alignment: Alignment.center, children: [
-          if (phase == 'listen')
-            for (var k = 0; k < 3; k++)
-              () {
-                final t = (pulse.value + k / 3) % 1.0;
-                return Opacity(
-                  opacity: 0.38 * (1 - t),
-                  child: Transform.scale(scale: 1 + 0.46 * t, child: Container(width: size, height: size, decoration: BoxDecoration(color: pal.accent, shape: BoxShape.circle))),
-                );
-              }(),
-          Squish(
-            scale: 0.94,
-            child: GestureDetector(
-              onTap: _orbTap,
-              child: Semantics(
-                button: true,
-                label: phase == 'listen' ? 'Stop listening' : 'Talk',
-                child: Container(
-                  width: size,
-                  height: size,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(center: const Alignment(-0.3, -0.4), radius: 0.95, colors: [Color.lerp(pal.accent, Colors.white, 0.22)!, pal.accent, Color.lerp(pal.accent, Colors.black, 0.25)!], stops: const [0, 0.6, 1]),
-                    boxShadow: [BoxShadow(color: pal.accent.withValues(alpha: 0.38), blurRadius: 36, offset: const Offset(0, 16))],
-                  ),
-                  child: inner(),
-                ),
-              ),
-            ),
-          ),
-        ]),
-      ),
-    );
   }
 
   Widget _empty() {
@@ -841,7 +702,80 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
     );
   }
 
+  Widget _recBar() {
+    final ghost = '$committed $partial'.trim();
+    final t = '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
+    return Material(
+      color: pal.panel,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 110),
+              child: SingleChildScrollView(
+                reverse: true,
+                padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+                child: Text(ghost.isEmpty ? 'Listening in $_langName…' : ghost, style: inter(16, color: ghost.isEmpty ? pal.faint : pal.dim, height: 1.4)),
+              ),
+            ),
+            Row(children: [
+              IconButton(
+                tooltip: 'Cancel',
+                onPressed: _cancelRec,
+                style: IconButton.styleFrom(backgroundColor: pal.panel2, foregroundColor: pal.text, fixedSize: const Size(46, 46)),
+                icon: const Icon(Icons.close, size: 22),
+              ),
+              Expanded(
+                child: AnimatedBuilder(
+                  animation: wave,
+                  builder: (context, _) => Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.center, children: [
+                    for (var i = 0; i < 22; i++)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                        child: Container(
+                          width: 3,
+                          height: 6 + 24 * (math.sin(wave.value * 2 * math.pi * (1 + (i % 3) * 0.5) + i * 0.9) + 1) / 2,
+                          decoration: BoxDecoration(color: pal.accent, borderRadius: BorderRadius.circular(2)),
+                        ),
+                      ),
+                  ]),
+                ),
+              ),
+              Text(t, style: inter(13, color: pal.dim, w: FontWeight.w600)),
+              const SizedBox(width: 8),
+              Material(
+                color: pal.panel2,
+                shape: const StadiumBorder(),
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: _pickLang,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text(_langCode, style: inter(13, color: pal.accent, w: FontWeight.w700)),
+                      Icon(Icons.expand_more, size: 16, color: pal.accent),
+                    ]),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                tooltip: 'Done',
+                onPressed: _finishRec,
+                style: IconButton.styleFrom(backgroundColor: pal.accent, foregroundColor: pal.onAccent, fixedSize: const Size(46, 46)),
+                icon: const Icon(Icons.check, size: 24),
+              ),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
   Widget _bar() {
+    if (rec) return _recBar();
     final p = pending;
     return Material(
       color: pal.panel,
@@ -859,6 +793,11 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
                   Expanded(child: Text('Photo added', style: inter(13, color: pal.dim))),
                   IconButton(tooltip: 'Remove photo', onPressed: () => setState(() => pending = null), icon: Icon(Icons.close, size: 18, color: pal.dim)),
                 ]),
+              ),
+            if (reviewHint && input.text.trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text('Check it, fix anything, then press send', style: inter(12.5, color: pal.dim)),
               ),
             Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               IconButton(tooltip: 'Add a photo', onPressed: busy ? null : _pickPhoto, icon: Icon(Icons.photo_camera_outlined, color: pal.accent)),
@@ -878,13 +817,16 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
               ),
               const SizedBox(width: 6),
               if (input.text.trim().isEmpty && pending == null)
-                Squish(
-                  scale: 0.9,
-                  child: IconButton.filled(
-                    tooltip: 'Talk to Savior',
-                    style: IconButton.styleFrom(backgroundColor: pal.accent, foregroundColor: pal.onAccent, fixedSize: const Size(46, 46)),
-                    onPressed: busy ? null : _openTalk,
-                    icon: const Icon(Icons.mic, size: 24),
+                GestureDetector(
+                  onLongPress: busy ? null : _pickLang,
+                  child: Squish(
+                    scale: 0.9,
+                    child: IconButton(
+                      tooltip: 'Talk instead of typing',
+                      style: IconButton.styleFrom(backgroundColor: pal.accent.withValues(alpha: 0.16), foregroundColor: pal.accent, fixedSize: const Size(46, 46)),
+                      onPressed: busy ? null : _startRec,
+                      icon: const Icon(Icons.mic, size: 24),
+                    ),
                   ),
                 )
               else

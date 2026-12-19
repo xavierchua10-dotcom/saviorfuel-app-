@@ -23,7 +23,6 @@ dependencies:
   file_selector: ^1.0.3
   url_launcher: ^6.3.0
   speech_to_text: ^7.0.0
-  flutter_tts: ^4.2.0
 
 dev_dependencies:
   flutter_test:

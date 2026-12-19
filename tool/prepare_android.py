@@ -27,7 +27,6 @@ if 'android.permission.CAMERA' not in s:
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <queries>
         <intent><action android:name="android.speech.RecognitionService"/></intent>
-        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
     <application''', 1)
 s = re.sub(r'android:label="[^"]*"', 'android:label="SaviorFuel"', s, count=1)
