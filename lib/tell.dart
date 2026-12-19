@@ -168,6 +168,7 @@ class _TellPageState extends State<_TellPage> {
         n.changed = !before.contains(n.key);
       }
     }
+    final extra = _runActions(r.data!['actions']);
     setState(() {
       rows = next;
       busy = false;
@@ -177,12 +178,50 @@ class _TellPageState extends State<_TellPage> {
         thumb ??= photo['thumb'];
       }
       if (reply.isNotEmpty) msgs.add((false, reply));
+      if (extra != null) msgs.add((false, extra));
       note = null;
       pending = null;
       input.clear();
     });
     buzz();
     _toEnd();
+  }
+
+  /// Does what the AI asked for (move logged foods, pick the draft's meal).
+  /// Returns a line to show in the chat when something didn't work out.
+  String? _runActions(dynamic raw) {
+    if (raw is! List) return null;
+    String? problem;
+    for (final a in raw.whereType<Map>()) {
+      final to = '${a['to'] ?? ''}';
+      if (!mealCategories.any((c) => c.id == to)) continue;
+      if (a['type'] == 'set_meal') {
+        category = to;
+      } else if (a['type'] == 'move') {
+        final from = '${a['from'] ?? ''}';
+        final names = [for (final x in (a['foods'] is List ? a['foods'] as List : const [])) '$x'.toLowerCase().trim()].where((x) => x.isNotEmpty).toList();
+        final hit = store.mealsForDay(AddTarget.dayNow)
+            .where((m) => m.category == from && (names.isEmpty || names.any((n) => m.name.toLowerCase().contains(n) || n.contains(m.name.toLowerCase()))))
+            .toList();
+        if (hit.isEmpty) {
+          problem = 'I couldn’t find that in ${categoryLabel(from)}, so nothing was moved.';
+          continue;
+        }
+        for (final m in hit) {
+          m.category = to;
+        }
+        store.setGroupCollapsed(to, false);
+        store.save();
+        buzz();
+        toast('Moved ${hit.length} to ${categoryLabel(to)}', action: 'Undo', onAction: () {
+          for (final m in hit) {
+            m.category = from;
+          }
+          store.save();
+        });
+      }
+    }
+    return problem;
   }
 
   Map<String, dynamic> _context() {
@@ -199,7 +238,7 @@ class _TellPageState extends State<_TellPage> {
       'fat_goal': g['fat'] ?? 0,
       'fat_eaten': t.fat.round(),
       'meals': [
-        for (final m in meals.take(16)) {'name': m.name, 'meal': categoryLabel(m.category), 'calories': m.calories},
+        for (final m in meals.take(16)) {'name': m.name, 'meal': categoryLabel(m.category), 'slot': m.category ?? '', 'calories': m.calories},
       ],
     };
   }
