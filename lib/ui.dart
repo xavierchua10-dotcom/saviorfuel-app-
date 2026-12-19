@@ -182,7 +182,8 @@ class PrimaryButton extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
   final Color? color, textColor;
-  const PrimaryButton(this.label, {super.key, this.onTap, this.color, this.textColor});
+  final IconData? icon;
+  const PrimaryButton(this.label, {super.key, this.onTap, this.color, this.textColor, this.icon});
   @override
   Widget build(BuildContext context) => SizedBox(
         width: double.infinity,
@@ -194,7 +195,13 @@ class PrimaryButton extends StatelessWidget {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           ),
           onPressed: onTap,
-          child: Text(label, style: osw(16, color: textColor ?? pal.onAccent, spacing: 0.6)),
+          child: icon == null
+              ? Text(label, style: osw(16, color: textColor ?? pal.onAccent, spacing: 0.6))
+              : Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(icon, size: 20, color: textColor ?? pal.onAccent),
+                  const SizedBox(width: 8),
+                  Text(label, style: osw(16, color: textColor ?? pal.onAccent, spacing: 0.6)),
+                ]),
         ),
       );
 }

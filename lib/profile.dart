@@ -1,5 +1,6 @@
 // SaviorFuel - Copyright (c) 2026 Xavier Chua (Savior). All rights reserved.
 // Profile: who you are, your plan, look and feel, your data, help.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_selector/file_selector.dart';
@@ -240,6 +241,77 @@ class _NumberRowState extends State<_NumberRow> {
       );
 }
 
+/// Minus, value, plus. Hold a button to keep stepping.
+class _Stepper extends StatefulWidget {
+  final String value, unit, label;
+  final ValueChanged<int> onStep;
+  final VoidCallback? onValueTap;
+  const _Stepper(this.value, this.unit, this.label, this.onStep, {this.onValueTap});
+  @override
+  State<_Stepper> createState() => _StepperState();
+}
+
+class _StepperState extends State<_Stepper> {
+  Timer? _t;
+
+  void _start(int d) {
+    widget.onStep(d);
+    _t?.cancel();
+    _t = Timer(const Duration(milliseconds: 450), () {
+      _t = Timer.periodic(const Duration(milliseconds: 90), (_) => widget.onStep(d));
+    });
+  }
+
+  void _stop() {
+    _t?.cancel();
+    _t = null;
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  Widget _btn(int d, IconData icon, String label) => Semantics(
+        button: true,
+        label: label,
+        onTap: () => widget.onStep(d),
+        child: ExcludeSemantics(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (_) => _start(d),
+            onTapUp: (_) => _stop(),
+            onTapCancel: _stop,
+            child: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(color: pal.panel2, shape: BoxShape.circle),
+              child: Icon(icon, size: 22, color: pal.accent),
+            ),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        _btn(-1, Icons.remove, '${widget.label} down'),
+        GestureDetector(
+          onTap: widget.onValueTap,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 82),
+            alignment: Alignment.center,
+            child: Text.rich(TextSpan(children: [
+              TextSpan(text: widget.value, style: osw(24)),
+              if (widget.unit.isNotEmpty) TextSpan(text: ' ${widget.unit}', style: inter(12, w: FontWeight.w600, color: pal.dim)),
+            ])),
+          ),
+        ),
+        _btn(1, Icons.add, '${widget.label} up'),
+      ]);
+}
+
 class ProfileTab extends StatefulWidget {
   /// Null for the tab itself; otherwise the settings page to show.
   final String? section;
@@ -281,36 +353,160 @@ class _ProfileTabState extends State<ProfileTab> {
     store.save();
   }
 
-  List<Widget> _plan() {
+  // ---- My plan: result on top, inputs below, the Set button pinned at the bottom.
+
+  static const _protein = Color(0xFFF2C230), _carbs = Color(0xFF5AA9F0), _fat = Color(0xFFF0705A);
+
+  Widget _planHero(Plan plan) {
+    final onGreen = pal.light;
+    final fg = onGreen ? pal.onAccent : pal.text;
+    final cP = onGreen ? _protein : pal.protein, cC = onGreen ? _carbs : pal.carbs, cF = onGreen ? _fat : pal.fat;
+    final kP = plan.protein * 4, kC = plan.carbs * 4, kF = plan.fat * 9;
+    int flex(num v) => v <= 0 ? 1 : (v * 1000).round();
+    final total = (kP + kC + kF) == 0 ? 1 : (kP + kC + kF);
+    Widget seg(Color c, num v) => Expanded(flex: flex(v / total), child: Container(height: 8, color: c));
+    Widget key(Color c, String t, int g) => Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 10, height: 10, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+          const SizedBox(width: 6),
+          Text('$t ${g}g', style: inter(13, w: FontWeight.w600, color: fg)),
+        ]);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+      decoration: BoxDecoration(
+        color: onGreen ? pal.accent : pal.panel,
+        borderRadius: BorderRadius.circular(22),
+        border: onGreen ? null : Border.all(color: pal.line),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+          Text(commas(plan.calories), style: osw(46, color: onGreen ? fg : pal.accent)),
+          const SizedBox(width: 6),
+          Text('kcal', style: inter(15, w: FontWeight.w600, color: fg)),
+          const Spacer(),
+          Text('Maintenance ${commas(plan.tdee)}', style: inter(13, w: FontWeight.w600, color: fg)),
+        ]),
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: Row(children: [seg(cP, kP), const SizedBox(width: 2), seg(cC, kC), const SizedBox(width: 2), seg(cF, kF)]),
+        ),
+        const SizedBox(height: 10),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          key(cP, 'Protein', plan.protein),
+          key(cC, 'Carbs', plan.carbs),
+          key(cF, 'Fat', plan.fat),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _choice(String label, String sub, bool on, VoidCallback onTap, {bool center = true}) => Material(
+        color: on ? pal.panel2 : pal.panel,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: on ? pal.accent : pal.line, width: 2)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 62),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            alignment: center ? Alignment.center : Alignment.centerLeft,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: center ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+              children: [
+                Text(label, textAlign: center ? TextAlign.center : TextAlign.start, style: inter(14, w: FontWeight.w600)),
+                Text(sub, textAlign: center ? TextAlign.center : TextAlign.start, style: inter(12, color: pal.dim)),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget _group(String label, Widget child) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(padding: const EdgeInsets.only(left: 4, bottom: 8), child: Text(label, style: inter(13, w: FontWeight.w600, color: pal.dim))),
+        child,
+      ]);
+
+  Widget _planPage() {
     final p = store.profile;
     final imperial = store.appSettings['unit'] == 'imperial';
+    final plan = computePlan(p);
+    final g = store.goals;
+    final matches = g['calories'] == plan.calories && g['protein'] == plan.protein && g['carbs'] == plan.carbs && g['fat'] == plan.fat;
+    final name = '${store.appSettings['name'] ?? ''}'.trim();
+
     void profile(String k, dynamic v) {
       p[k] = v;
       store.save();
     }
 
-    Widget pick(String label, String value, Map<String, String> options, ValueChanged<String> onPick) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(children: [
-            Expanded(child: Text(label, style: inter(14))),
-            PopupMenuButton<String>(
-              color: pal.panel3,
-              onSelected: onPick,
-              itemBuilder: (_) => [for (final e in options.entries) PopupMenuItem(value: e.key, child: Text(e.value, style: inter(14)))],
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 210),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(color: pal.panel2, borderRadius: BorderRadius.circular(12), border: Border.all(color: pal.line)),
-                child: Text('${options[value] ?? options.values.first} ▾', overflow: TextOverflow.ellipsis, style: inter(13, w: FontWeight.w600)),
-              ),
-            ),
-          ]),
+    String pct(double v) => v == 0 ? 'Same as now' : '${v > 0 ? '+' : '\u2212'}${(v.abs() * 100).round()}%';
+    final cm = (p['heightCm'] as num).toDouble(), kg = (p['weightKg'] as num).toDouble();
+    final inches = cmToIn(cm).round();
+    final heightText = imperial ? '${inches ~/ 12}\u2032${inches % 12}\u2033' : '${cm.round()}';
+    final weightText = _num(imperial ? kgToLb(kg) : kg);
+
+    Widget row(String label, Widget control, {bool last = false}) => Container(
+          constraints: const BoxConstraints(minHeight: 60),
+          decoration: BoxDecoration(border: last ? null : Border(bottom: BorderSide(color: pal.panel2))),
+          child: Row(children: [Expanded(child: Text(label, style: inter(15, w: FontWeight.w600))), control]),
         );
 
-    final pcts = store.mealSplitPcts();
-    final sum = pcts.values.fold<int>(0, (a, b) => a + b);
-    final heightShown = imperial ? cmToIn(p['heightCm'] as num).round() : p['heightCm'] as num;
-    final weightShown = imperial ? (kgToLb(p['weightKg'] as num) * 10).round() / 10 : p['weightKg'] as num;
+    final goalCards = _group(
+        'Goal',
+        Row(children: [
+          for (var i = 0; i < goalOptions.length; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(child: _choice(goalOptions[i].label, pct(goalOptions[i].pct), p['goal'] == goalOptions[i].id, () => profile('goal', goalOptions[i].id))),
+          ],
+        ]));
+
+    Widget actCard(ActivityLevel a) {
+      final parts = a.label.split(' \u00b7 ');
+      return _choice(parts.first, parts.length > 1 ? parts[1] : '', p['activityLevel'] == a.id, () => profile('activityLevel', a.id), center: false);
+    }
+
+    final acts = activityLevels;
+    final activity = _group(
+        'How active are you?',
+        Column(children: [
+          for (var i = 0; i + 1 < 4; i += 2) ...[
+            Row(children: [Expanded(child: actCard(acts[i])), const SizedBox(width: 8), Expanded(child: actCard(acts[i + 1]))]),
+            const SizedBox(height: 8),
+          ],
+          if (acts.length > 4) SizedBox(width: double.infinity, child: actCard(acts[4])),
+        ]));
+
+    final details = AppCard(
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Column(children: [
+        row('Sex', Seg(options: const {'male': 'MALE', 'female': 'FEMALE'}, value: '${p['sex']}', onChanged: (v) => profile('sex', v))),
+        row(
+            'Age',
+            _Stepper('${p['age']}', 'yrs', 'Age', (d) {
+              final v = (p['age'] as num).round() + d;
+              if (v >= ageLimits[0] && v <= ageLimits[1]) profile('age', v);
+            })),
+        row(
+            'Height',
+            _Stepper(heightText, imperial ? '' : 'cm', 'Height', (d) {
+              final next = imperial ? inToCm(inches + d) : cm + d;
+              if (next >= heightLimits[0] && next <= heightLimits[1]) profile('heightCm', next.round());
+            })),
+        row(
+            'Bodyweight',
+            _Stepper(weightText, imperial ? 'lb' : 'kg', 'Weight', (d) {
+              final next = imperial ? lbToKg(kgToLb(kg).round() + d) : kg + d * 0.5;
+              if (next >= weightLimits[0] && next <= weightLimits[1]) {
+                p['weightKg'] = tidyNum((next * 10).round() / 10);
+                store.recordWeight(p['weightKg'] as num);
+                store.save();
+              }
+            }, onValueTap: () => openWeightSheet(context))),
+        row('Units', Seg(options: const {'metric': 'METRIC', 'imperial': 'IMPERIAL'}, value: imperial ? 'imperial' : 'metric', onChanged: (v) => _set('unit', v)), last: true),
+      ]),
+    );
 
     Widget goalRow(String label, String k) => _NumberRow(label, store.goals[k]!, (v) {
           if (v < (k == 'calories' ? 1 : 0)) return;
@@ -318,87 +514,113 @@ class _ProfileTabState extends State<ProfileTab> {
           store.save();
         }, key: ValueKey('goal_$k'));
 
-    return [
-      _row('Units', 'For height and bodyweight below'),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: Seg(options: const {'metric': 'METRIC', 'imperial': 'IMPERIAL'}, value: imperial ? 'imperial' : 'metric', onChanged: (v) => _set('unit', v)),
+    final pcts = store.mealSplitPcts();
+    final sum = pcts.values.fold<int>(0, (a, b) => a + b);
+
+    return Scaffold(
+      backgroundColor: pal.bg,
+      appBar: AppBar(
+        backgroundColor: pal.bg,
+        foregroundColor: pal.text,
+        title: Text('My plan', style: osw(26)),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
+            child: Material(
+              color: pal.panel,
+              shape: StadiumBorder(side: BorderSide(color: pal.line)),
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: () => _editName(context),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(name.isEmpty ? 'Add name' : name, style: inter(14, w: FontWeight.w600)),
+                    const SizedBox(width: 6),
+                    Icon(Icons.edit_outlined, size: 14, color: pal.accent),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
-      if (store.lastPlanTdee != null)
-        Container(
-          margin: const EdgeInsets.only(top: 10),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(color: pal.panel2, borderRadius: BorderRadius.circular(12)),
-          child: Text('Estimated maintenance (TDEE): ${store.lastPlanTdee} kcal/day — your goals were calculated from this.', style: inter(12.5, color: pal.dim, height: 1.4)),
-        ),
-      const SizedBox(height: 12),
-      sectionLabel('Your details'),
-      pick('Sex', '${p['sex']}', const {'male': 'Male', 'female': 'Female'}, (v) => profile('sex', v)),
-      _NumberRow('Age', p['age'] as num, (v) {
-        if (v >= ageLimits[0] && v <= ageLimits[1]) profile('age', v.round());
-      }, key: const ValueKey('age')),
-      _NumberRow('Height (${imperial ? 'in' : 'cm'})', heightShown, (v) {
-        final cm = imperial ? inToCm(v) : v;
-        if (cm >= heightLimits[0] && cm <= heightLimits[1]) profile('heightCm', cm.round());
-      }, key: ValueKey('height$imperial')),
-      _NumberRow('Bodyweight (${imperial ? 'lb' : 'kg'})', weightShown, (v) {
-        final kg = imperial ? lbToKg(v) : v.toDouble();
-        if (kg >= weightLimits[0] && kg <= weightLimits[1]) {
-          p['weightKg'] = tidyNum((kg * 10).round() / 10);
-          store.recordWeight(p['weightKg'] as num);
-          store.save();
-        }
-      }, key: ValueKey('weight$imperial')),
-      pick('Activity level', '${p['activityLevel']}', {for (final a in activityLevels) a.id: a.label}, (v) => profile('activityLevel', v)),
-      pick('Goal', '${p['goal']}', {for (final g in goalOptions) g.id: g.label}, (v) => profile('goal', v)),
-      Text(goalById(p['goal'] as String?).desc, style: inter(12, color: pal.dim)),
-      const SizedBox(height: 10),
-      PrimaryButton('Set my daily goals', onTap: () {
-        FocusScope.of(context).unfocus();
-        _applyPlan(computePlan(store.profile));
-      }),
-      const SizedBox(height: 6),
-      Text('Works out calories and macros from your details. You can still change any number below.', textAlign: TextAlign.center, style: inter(12, color: pal.faint)),
-      const SizedBox(height: 12),
-      sectionLabel('Daily goals'),
-      goalRow('Calories (kcal)', 'calories'),
-      goalRow('Protein (g)', 'protein'),
-      goalRow('Carbs (g)', 'carbs'),
-      goalRow('Fat (g)', 'fat'),
-      goalRow('Sugar (g)', 'sugar'),
-      goalRow('Sodium (mg)', 'sodium'),
-      goalRow('Water (ml)', 'water'),
-      const SizedBox(height: 12),
-      sectionLabel('Meal split'),
-      Text('How your daily goals are shared across meals.', style: inter(12, color: pal.dim)),
-      for (final c in mealCategories)
-        () {
-          final t = store.mealTarget(c.id);
-          void step(int d) => _set('mealSplit', {...pcts, c.id: (pcts[c.id]! + d).clamp(0, 100)});
-          return Row(children: [
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(c.label, style: inter(14, w: FontWeight.w600)),
-                Text('${t.cal} kcal · P${t.p} C${t.c} F${t.f}', style: mono(10.5)),
+      body: Column(children: [
+        Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 12), child: _planHero(plan)),
+        Expanded(
+          child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 18), children: [
+            goalCards,
+            const SizedBox(height: 14),
+            activity,
+            const SizedBox(height: 14),
+            details,
+            const SizedBox(height: 14),
+            AppCard(
+              margin: EdgeInsets.zero,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                sectionLabel('Daily goals'),
+                Text('Set from your plan above. You can still change any number.', style: inter(12, color: pal.dim)),
+                const SizedBox(height: 6),
+                goalRow('Calories (kcal)', 'calories'),
+                goalRow('Protein (g)', 'protein'),
+                goalRow('Carbs (g)', 'carbs'),
+                goalRow('Fat (g)', 'fat'),
+                goalRow('Sugar (g)', 'sugar'),
+                goalRow('Sodium (mg)', 'sodium'),
+                goalRow('Water (ml)', 'water'),
               ]),
             ),
-            IconButton(onPressed: pcts[c.id]! <= 0 ? null : () => step(-5), icon: const Icon(Icons.remove, size: 18)),
-            SizedBox(width: 40, child: Text('${pcts[c.id]}%', textAlign: TextAlign.center, style: osw(15))),
-            IconButton(onPressed: pcts[c.id]! >= 100 ? null : () => step(5), icon: const Icon(Icons.add, size: 18)),
-          ]);
-        }(),
-      Row(children: [
-        Text('Total', style: inter(13)),
-        const Spacer(),
-        Text(sum == 100 ? '100% ✓' : '$sum% — should be 100%', style: inter(13, color: sum == 100 ? pal.accent : pal.danger, w: FontWeight.w700)),
+            const SizedBox(height: 14),
+            AppCard(
+              margin: EdgeInsets.zero,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                sectionLabel('Meal split'),
+                Text('How your daily goals are shared across meals.', style: inter(12, color: pal.dim)),
+                for (final c in mealCategories)
+                  () {
+                    final t = store.mealTarget(c.id);
+                    void step(int d) => _set('mealSplit', {...pcts, c.id: (pcts[c.id]! + d).clamp(0, 100)});
+                    return Row(children: [
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(c.label, style: inter(14, w: FontWeight.w600)),
+                          Text('${t.cal} kcal \u00b7 P${t.p} C${t.c} F${t.f}', style: mono(10.5)),
+                        ]),
+                      ),
+                      IconButton(onPressed: pcts[c.id]! <= 0 ? null : () => step(-5), icon: const Icon(Icons.remove, size: 18)),
+                      SizedBox(width: 40, child: Text('${pcts[c.id]}%', textAlign: TextAlign.center, style: osw(15))),
+                      IconButton(onPressed: pcts[c.id]! >= 100 ? null : () => step(5), icon: const Icon(Icons.add, size: 18)),
+                    ]);
+                  }(),
+                Row(children: [
+                  Text('Total', style: inter(13)),
+                  const Spacer(),
+                  Text(sum == 100 ? '100% \u2713' : '$sum% \u2014 should be 100%', style: inter(13, color: sum == 100 ? pal.accent : pal.danger, w: FontWeight.w700)),
+                ]),
+                TextButton(
+                    onPressed: () {
+                      store.appSettings.remove('mealSplit');
+                      store.save();
+                    },
+                    child: Text('Reset to default', style: inter(13, color: pal.dim))),
+              ]),
+            ),
+          ]),
+        ),
+        Container(
+          color: pal.bg,
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: SafeArea(
+            top: false,
+            minimum: const EdgeInsets.only(bottom: 14),
+            child: PrimaryButton(matches ? 'Goals set' : 'Set my daily goals', icon: matches ? Icons.check_rounded : null, onTap: () {
+              FocusScope.of(context).unfocus();
+              _applyPlan(plan);
+            }),
+          ),
+        ),
       ]),
-      TextButton(
-          onPressed: () {
-            store.appSettings.remove('mealSplit');
-            store.save();
-          },
-          child: Text('Reset to default', style: inter(13, color: pal.dim))),
-    ];
+    );
   }
 
   List<Widget> _look() {
@@ -505,10 +727,8 @@ class _ProfileTabState extends State<ProfileTab> {
   static const _titles = {'plan': 'My plan', 'look': 'Look', 'data': 'Your data', 'help': 'Help'};
 
   Widget _page(String section) {
-    final s = store.appSettings;
-    final name = '${s['name'] ?? ''}'.trim();
+    if (section == 'plan') return _planPage();
     final body = switch (section) {
-      'plan' => [_row('Your name', name.isEmpty ? 'Shown on your share card' : name, action: 'Edit', onTap: () => _editName(context)), ..._plan()],
       'look' => _look(),
       'data' => [
           ..._data(),
