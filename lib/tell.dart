@@ -69,7 +69,7 @@ class _TellPageState extends State<_TellPage> {
   final input = TextEditingController();
   final scroll = ScrollController();
   var rows = <_Row>[];
-  final said = <String>[];
+  final msgs = <(bool, String)>[]; // (is me, text)
   Map<String, Uint8List>? pending; // photo attached but not sent yet
   Uint8List? thumb; // first photo, kept with the meal
   var category = AddTarget.categoryNow;
@@ -133,7 +133,7 @@ class _TellPageState extends State<_TellPage> {
       busy = true;
       error = null;
     });
-    final body = <String, dynamic>{};
+    final body = <String, dynamic>{'chat': true, 'context': _context(), 'history': _history()};
     if (photo != null) {
       body['image'] = base64Encode(photo['send']!);
       body['mime'] = 'image/jpeg';
@@ -154,10 +154,11 @@ class _TellPageState extends State<_TellPage> {
     }
     final list = r.data!['items'];
     final next = list is List ? [for (final it in list.whereType<Map>()) _Row.fromAi(it)] : <_Row>[];
-    if (next.isEmpty) {
+    final reply = '${r.data!['reply'] ?? ''}'.trim();
+    if (next.isEmpty && reply.isEmpty && rows.isEmpty) {
       setState(() {
         busy = false;
-        error = 'Couldn’t spot any food in that. Try saying it another way.';
+        error = 'Couldn’t make that out. Try saying it another way.';
       });
       return;
     }
@@ -170,12 +171,13 @@ class _TellPageState extends State<_TellPage> {
     setState(() {
       rows = next;
       busy = false;
-      if (words.isNotEmpty) said.add(words);
+      if (words.isNotEmpty) msgs.add((true, words));
       if (photo != null) {
-        said.add('📷 Photo');
+        msgs.add((true, '📷 Photo'));
         thumb ??= photo['thumb'];
       }
-      note = '${r.data!['note'] ?? ''}'.trim();
+      if (reply.isNotEmpty) msgs.add((false, reply));
+      note = null;
       pending = null;
       input.clear();
     });
@@ -183,12 +185,38 @@ class _TellPageState extends State<_TellPage> {
     _toEnd();
   }
 
+  Map<String, dynamic> _context() {
+    final meals = store.mealsForDay(AddTarget.dayNow);
+    final t = totalsFor(meals);
+    final g = store.goals;
+    return {
+      'calories_goal': g['calories'] ?? 0,
+      'calories_eaten': t.calories.round(),
+      'protein_goal': g['protein'] ?? 0,
+      'protein_eaten': t.protein.round(),
+      'carbs_goal': g['carbs'] ?? 0,
+      'carbs_eaten': t.carbs.round(),
+      'fat_goal': g['fat'] ?? 0,
+      'fat_eaten': t.fat.round(),
+      'meals': [
+        for (final m in meals.take(16)) {'name': m.name, 'meal': categoryLabel(m.category), 'calories': m.calories},
+      ],
+    };
+  }
+
+  List<Map<String, String>> _history() {
+    final recent = msgs.length > 6 ? msgs.sublist(msgs.length - 6) : msgs;
+    return [
+      for (final m in recent) {'role': m.$1 ? 'user' : 'pal', 'text': m.$2},
+    ];
+  }
+
   void _loadSlot(String name, List<Meal> items) {
     setState(() {
       fixing = items;
       rows = [for (final m in items) _Row.fromMeal(m)];
       category = items.first.category ?? category;
-      said.clear();
+      msgs.clear();
       note = 'Fixing what you logged for ${name.toLowerCase()}. Tell me what to change.';
     });
   }
@@ -265,15 +293,15 @@ class _TellPageState extends State<_TellPage> {
       body: Column(children: [
         Expanded(
           child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), children: [
-            if (rows.isEmpty && !busy) _empty(),
-            for (final s in said)
+            if (rows.isEmpty && msgs.isEmpty && !busy) _empty(),
+            for (final m in msgs)
               Align(
-                alignment: Alignment.centerRight,
+                alignment: m.$1 ? Alignment.centerRight : Alignment.centerLeft,
                 child: Container(
-                  margin: const EdgeInsets.only(bottom: 8, left: 48),
+                  margin: EdgeInsets.only(bottom: 8, left: m.$1 ? 48 : 0, right: m.$1 ? 0 : 48),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(color: pal.accentDim, borderRadius: BorderRadius.circular(16)),
-                  child: Text(s, style: inter(14)),
+                  decoration: BoxDecoration(color: m.$1 ? pal.accentDim : pal.panel, borderRadius: BorderRadius.circular(16), border: m.$1 ? null : Border.all(color: pal.line)),
+                  child: Text(m.$2, style: inter(14.5, height: 1.35)),
                 ),
               ),
             if (busy)
@@ -308,12 +336,12 @@ class _TellPageState extends State<_TellPage> {
       const SizedBox(height: 28),
       Icon(Icons.auto_awesome, color: pal.accent, size: 28),
       const SizedBox(height: 12),
-      Text('What did you eat?', style: osw(28)),
+      Text('Hey, what did you eat?', style: osw(28)),
       const SizedBox(height: 6),
-      Text('Type it, add a photo, or both. I’ll work out the calories.', style: inter(14.5, color: pal.dim, height: 1.4)),
+      Text('Tell me what you ate, add a photo, or ask me anything about your food today.', style: inter(14.5, color: pal.dim, height: 1.4)),
       const SizedBox(height: 18),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final s in ['nasi lemak with fried chicken and teh tarik', '2 roti canai and a kopi o'])
+        for (final s in ['nasi lemak with fried chicken and teh tarik', 'how much protein do I have left?', 'what should I eat for dinner?'])
           Pill(s, active: false, onTap: () => setState(() => input.text = s)),
       ]),
       if (slots.isNotEmpty) ...[
@@ -429,7 +457,7 @@ class _TellPageState extends State<_TellPage> {
                   onSubmitted: (_) => _send(),
                   onChanged: (_) => setState(() {}),
                   style: inter(15),
-                  decoration: fieldDeco(rows.isEmpty ? 'Tell me what you ate…' : 'Fix it: no chicken, add sambal egg…').copyWith(counterText: ''),
+                  decoration: fieldDeco(rows.isEmpty ? 'Tell me, or ask me…' : 'Fix it, or ask me anything…').copyWith(counterText: ''),
                 ),
               ),
               const SizedBox(width: 6),

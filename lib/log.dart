@@ -85,7 +85,7 @@ class _LogTabState extends State<LogTab> {
         child: Row(children: [
           Icon(Icons.auto_awesome, size: 20, color: pal.accent),
           const SizedBox(width: 12),
-          Expanded(child: Text('Tell me what you ate…', style: inter(15, color: pal.dim))),
+          Expanded(child: Text('Tell me what you ate, or ask me…', style: inter(15, color: pal.dim))),
           Icon(Icons.photo_camera_outlined, size: 20, color: pal.dim),
         ]),
       ),
