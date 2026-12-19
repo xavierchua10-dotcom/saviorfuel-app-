@@ -87,6 +87,14 @@ class _LogTabState extends State<LogTab> {
           const SizedBox(width: 12),
           Expanded(child: Text('Tell me what you ate, or ask me…', style: inter(15, color: pal.dim))),
           Icon(Icons.photo_camera_outlined, size: 20, color: pal.dim),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: 'Talk to Savior',
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(backgroundColor: pal.accent, foregroundColor: pal.onAccent, fixedSize: const Size(38, 38)),
+            onPressed: () => openTellSavior(context, talk: true),
+            icon: const Icon(Icons.mic, size: 20),
+          ),
         ]),
       ),
       AppCard(

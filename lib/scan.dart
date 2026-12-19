@@ -35,7 +35,7 @@ Future<bool> ensureAiConsent(BuildContext context) async {
   if (store.appSettings['aiScanConsent'] == true) return true;
   final ok = await confirmSheet(context,
       title: 'Use AI food scan?',
-      note: 'This sends your photo or text to Google’s Gemini AI to estimate what’s in it. The server doesn’t store it; a small thumbnail stays on this phone with your meal.',
+      note: 'This sends your photo or text (your voice is turned into text by your phone first) to Google’s Gemini AI to estimate what’s in it. The server doesn’t store it; a small thumbnail stays on this phone with your meal.',
       confirmLabel: 'Continue',
       cancelLabel: 'Not now',
       soft: true);

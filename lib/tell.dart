@@ -1,11 +1,14 @@
 // SaviorFuel - Copyright (c) 2026 Xavier Chua (Savior). All rights reserved.
 // "Tell Savior": say (or snap) what you ate, then correct it in words.
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import 'log.dart';
 import 'meal_sheet.dart';
@@ -13,10 +16,11 @@ import 'scan.dart';
 import 'store.dart';
 import 'ui.dart';
 
-Future<void> openTellSavior(BuildContext context) async {
+/// With [talk] the voice screen opens straight away.
+Future<void> openTellSavior(BuildContext context, {bool talk = false}) async {
   AddTarget.category = null;
   AddTarget.day = null;
-  await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => const _TellPage()));
+  await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => _TellPage(talk: talk)));
 }
 
 num _n(dynamic v) {
@@ -60,12 +64,13 @@ class _Row {
 }
 
 class _TellPage extends StatefulWidget {
-  const _TellPage();
+  final bool talk;
+  const _TellPage({this.talk = false});
   @override
   State<_TellPage> createState() => _TellPageState();
 }
 
-class _TellPageState extends State<_TellPage> {
+class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixin {
   final input = TextEditingController();
   final scroll = ScrollController();
   var rows = <_Row>[];
@@ -77,8 +82,32 @@ class _TellPageState extends State<_TellPage> {
   String? error, note;
   var fixing = <Meal>[];
 
+  // Voice: talk to Savior and hear it answer.
+  final stt = SpeechToText();
+  final tts = FlutterTts();
+  late final AnimationController pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
+  var talking = false, sttReady = false;
+  var phase = 'idle'; // idle, listen, think, speak, logged
+  var said = '', lastReply = '', voiceNote = '';
+  var listenStarted = DateTime(2000);
+
+  @override
+  void initState() {
+    super.initState();
+    tts.setCompletionHandler(() {
+      if (mounted && talking && phase == 'speak') _listen();
+    });
+    tts.setErrorHandler((_) {
+      if (mounted && talking && phase == 'speak') setState(() => phase = 'idle');
+    });
+    if (widget.talk) WidgetsBinding.instance.addPostFrameCallback((_) => _openTalk());
+  }
+
   @override
   void dispose() {
+    stt.cancel();
+    tts.stop();
+    pulse.dispose();
     input.dispose();
     scroll.dispose();
     super.dispose();
@@ -122,12 +151,14 @@ class _TellPageState extends State<_TellPage> {
     }
   }
 
-  Future<void> _send() async {
-    final words = input.text.trim();
+  /// Sends what was typed (or [say], when spoken). Returns Savior's reply, or null if it didn't work.
+  Future<String?> _send({String? say}) async {
+    final voice = say != null;
+    final words = (say ?? input.text).trim();
     final photo = pending;
-    if (busy || (words.isEmpty && photo == null)) return;
-    if (!await ensureAiConsent(context)) return;
-    if (!mounted) return;
+    if (busy || (words.isEmpty && photo == null)) return null;
+    if (!await ensureAiConsent(context)) return null;
+    if (!mounted) return null;
     FocusScope.of(context).unfocus();
     setState(() {
       busy = true;
@@ -144,13 +175,13 @@ class _TellPageState extends State<_TellPage> {
       body['text'] = words.isEmpty ? 'Also add what is in the photo.' : words;
     }
     final r = await aiRequest(body);
-    if (!mounted) return;
+    if (!mounted) return null;
     if (r.error != null) {
       setState(() {
         busy = false;
         error = r.error;
       });
-      return;
+      return null;
     }
     final list = r.data!['items'];
     final next = list is List ? [for (final it in list.whereType<Map>()) _Row.fromAi(it)] : <_Row>[];
@@ -160,7 +191,7 @@ class _TellPageState extends State<_TellPage> {
         busy = false;
         error = 'Couldn’t make that out. Try saying it another way.';
       });
-      return;
+      return null;
     }
     final before = {for (final o in rows) o.key};
     if (before.isNotEmpty) {
@@ -172,7 +203,7 @@ class _TellPageState extends State<_TellPage> {
     setState(() {
       rows = next;
       busy = false;
-      if (words.isNotEmpty) msgs.add((true, words));
+      if (words.isNotEmpty) msgs.add((true, voice ? '🎙 $words' : words));
       if (photo != null) {
         msgs.add((true, '📷 Photo'));
         thumb ??= photo['thumb'];
@@ -181,10 +212,150 @@ class _TellPageState extends State<_TellPage> {
       if (extra != null) msgs.add((false, extra));
       note = null;
       pending = null;
-      input.clear();
+      if (!voice) input.clear();
     });
     buzz();
     _toEnd();
+    return reply.isEmpty && next.isNotEmpty ? 'Here’s what I heard.' : reply;
+  }
+
+  // ---- Voice
+
+  Future<void> _openTalk() async {
+    if (busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      talking = true;
+      phase = 'idle';
+      said = '';
+      voiceNote = '';
+    });
+    pulse.repeat();
+    await _listen();
+  }
+
+  void _closeTalk() {
+    stt.cancel();
+    tts.stop();
+    pulse.stop();
+    if (mounted) setState(() => talking = false);
+    _toEnd();
+  }
+
+  Future<void> _listen() async {
+    if (!mounted || !talking) return;
+    await tts.stop();
+    if (!sttReady) {
+      try {
+        sttReady = await stt.initialize(onStatus: _onSttStatus, onError: _onSttError);
+      } catch (_) {
+        sttReady = false;
+      }
+      if (!sttReady) {
+        if (mounted) {
+          setState(() {
+            phase = 'idle';
+            voiceNote = 'I can’t use the microphone. Allow it for SaviorFuel in your phone’s Settings, or type instead.';
+          });
+        }
+        return;
+      }
+    }
+    if (!mounted || !talking) return;
+    listenStarted = DateTime.now();
+    setState(() {
+      phase = 'listen';
+      said = '';
+      voiceNote = '';
+    });
+    buzz();
+    try {
+      await stt.listen(
+        onResult: (r) {
+          if (!mounted || phase != 'listen') return;
+          setState(() => said = r.recognizedWords);
+          if (r.finalResult) _heard();
+        },
+        listenFor: const Duration(seconds: 40),
+        pauseFor: const Duration(seconds: 3),
+        listenOptions: SpeechListenOptions(partialResults: true, cancelOnError: true, listenMode: ListenMode.dictation),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          phase = 'idle';
+          voiceNote = 'The microphone didn’t start. Tap it to try again.';
+        });
+      }
+    }
+  }
+
+  void _onSttStatus(String status) {
+    if (!mounted || phase != 'listen') return;
+    // A late "done" from the previous round must not end this one.
+    if (DateTime.now().difference(listenStarted).inMilliseconds < 800) return;
+    if (status == 'done' || status == 'notListening') _heard();
+  }
+
+  void _onSttError(dynamic e) {
+    if (!mounted || phase != 'listen') return;
+    setState(() {
+      phase = 'idle';
+      voiceNote = 'I didn’t catch that. Tap the mic and try again.';
+    });
+  }
+
+  Future<void> _heard() async {
+    if (phase != 'listen') return;
+    final text = said.trim();
+    stt.stop();
+    if (text.isEmpty) {
+      setState(() {
+        phase = 'idle';
+        voiceNote = 'I didn’t catch that. Tap the mic and try again.';
+      });
+      return;
+    }
+    setState(() => phase = 'think');
+    final reply = await _send(say: text);
+    if (!mounted || !talking) return;
+    if (reply == null) {
+      setState(() {
+        phase = 'idle';
+        voiceNote = error ?? '';
+        error = null;
+      });
+      return;
+    }
+    setState(() {
+      lastReply = reply;
+      phase = 'speak';
+    });
+    if (reply.isEmpty) {
+      _listen();
+    } else {
+      try {
+        await tts.setLanguage('en-US');
+        await tts.setSpeechRate(0.5);
+        await tts.speak(reply);
+      } catch (_) {
+        if (mounted) _listen();
+      }
+    }
+  }
+
+  void _orbTap() {
+    switch (phase) {
+      case 'listen':
+        _heard();
+      case 'speak':
+        tts.stop();
+        _listen();
+      case 'think':
+        break;
+      default:
+        _listen();
+    }
   }
 
   /// Does what the AI asked for (move logged foods, pick the draft's meal).
@@ -246,7 +417,7 @@ class _TellPageState extends State<_TellPage> {
   List<Map<String, String>> _history() {
     final recent = msgs.length > 6 ? msgs.sublist(msgs.length - 6) : msgs;
     return [
-      for (final m in recent) {'role': m.$1 ? 'user' : 'pal', 'text': m.$2},
+      for (final m in recent) {'role': m.$1 ? 'user' : 'pal', 'text': m.$2.startsWith('🎙 ') ? m.$2.substring(3) : m.$2},
     ];
   }
 
@@ -268,7 +439,7 @@ class _TellPageState extends State<_TellPage> {
     return t;
   }
 
-  void _log() {
+  void _log({bool stay = false}) {
     if (rows.isEmpty) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final stamp = fixing.isNotEmpty ? fixing.first.loggedAt : stampForDay(AddTarget.dayNow, now);
@@ -309,7 +480,22 @@ class _TellPageState extends State<_TellPage> {
     final kcal = _sum((r) => r.kcal).round();
     final label = categoryLabel(category);
     final fixed = removed.isNotEmpty;
-    Navigator.pop(context);
+    if (stay) {
+      tts.stop();
+      stt.cancel();
+      setState(() {
+        msgs.add((false, '${fixed ? 'Updated' : 'Logged'} $label · ${commas(kcal)} kcal.'));
+        rows = [];
+        fixing = [];
+        thumb = null;
+        note = null;
+        lastReply = '';
+        said = '';
+        phase = 'logged';
+      });
+    } else {
+      Navigator.pop(context);
+    }
     toast(fixed ? '$label updated · ${commas(kcal)} kcal' : '$label logged · ${commas(kcal)} kcal', action: 'Undo', onAction: () {
       store.meals.removeWhere((m) => added.any((a) => a.id == m.id));
       store.meals.addAll(removed);
@@ -320,7 +506,12 @@ class _TellPageState extends State<_TellPage> {
   @override
   Widget build(BuildContext context) {
     final fix = fixing.isNotEmpty;
-    return Scaffold(
+    return PopScope(
+      canPop: !talking,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _closeTalk();
+      },
+      child: Scaffold(
       backgroundColor: pal.bg,
       appBar: AppBar(
         backgroundColor: pal.bg,
@@ -329,7 +520,8 @@ class _TellPageState extends State<_TellPage> {
         elevation: 0,
         title: Text('Tell Savior', style: osw(21)),
       ),
-      body: Column(children: [
+      body: Stack(children: [
+        Column(children: [
         Expanded(
           child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), children: [
             if (rows.isEmpty && msgs.isEmpty && !busy) _empty(),
@@ -361,7 +553,190 @@ class _TellPageState extends State<_TellPage> {
           ]),
         ),
         _bar(),
+        ]),
+        if (talking) Positioned.fill(child: _talkScreen()),
       ]),
+    ));
+  }
+
+  Widget _talkScreen() {
+    final label = switch (phase) {
+      'listen' => 'Listening…',
+      'think' => 'Thinking…',
+      'speak' => 'Savior is talking',
+      'logged' => 'Logged',
+      _ => 'Tap to talk',
+    };
+    final hint = phase == 'idle' && said.isEmpty && voiceNote.isEmpty ? 'Say it like you would to a friend: “I had nasi lemak and teh tarik.”' : '';
+    final shown = said.isEmpty ? '' : '“$said${phase == 'listen' ? '…' : ''}”';
+    final kcal = _sum((r) => r.kcal).round();
+    final catLabel = categoryLabel(category);
+    return Material(
+      color: pal.bg,
+      child: SafeArea(
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 12, 0),
+            child: Row(children: [
+              Expanded(child: Text('Talk to Savior', style: osw(22))),
+              IconButton(
+                tooltip: 'Close',
+                onPressed: _closeTalk,
+                style: IconButton.styleFrom(backgroundColor: pal.panel, foregroundColor: pal.text, fixedSize: const Size(44, 44)),
+                icon: const Icon(Icons.close, size: 22),
+              ),
+            ]),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: MediaQuery.of(context).size.height * 0.55),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  const SizedBox(height: 12),
+                  _orb(),
+                  const SizedBox(height: 16),
+                  Text(label, style: osw(26)),
+                  if (shown.isNotEmpty || hint.isNotEmpty || voiceNote.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                      child: Text(shown.isNotEmpty ? shown : (voiceNote.isNotEmpty ? voiceNote : hint),
+                          textAlign: TextAlign.center, style: inter(shown.isNotEmpty ? 19 : 14.5, color: shown.isNotEmpty ? pal.text : pal.dim, height: 1.4)),
+                    ),
+                  if (phase != 'logged' && phase != 'think' && (lastReply.isNotEmpty || rows.isNotEmpty))
+                    SoftCard(
+                      margin: const EdgeInsets.only(top: 20, bottom: 8),
+                      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        if (lastReply.isNotEmpty) Text(lastReply, style: inter(15, height: 1.4)),
+                        if (rows.isNotEmpty) ...[
+                          if (lastReply.isNotEmpty) Divider(color: pal.panel2, height: 20),
+                          for (final r in rows)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: Row(children: [
+                                Expanded(child: Text(r.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: inter(14))),
+                                Text('${r.kcal.round()} kcal', style: inter(14, color: pal.dim)),
+                              ]),
+                            ),
+                          Divider(color: pal.panel2, height: 18),
+                          Row(children: [
+                            Text('Total', style: inter(14, w: FontWeight.w700)),
+                            const Spacer(),
+                            Text('${commas(kcal)} kcal', style: inter(14, w: FontWeight.w700)),
+                          ]),
+                          const SizedBox(height: 14),
+                          PrimaryButton('Log to $catLabel · ${commas(kcal)} kcal', onTap: busy ? null : () => _log(stay: true)),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: TextButton(
+                              onPressed: busy ? null : _listen,
+                              child: Text('Not right? Say it again', style: inter(14, color: pal.accent, w: FontWeight.w700)),
+                            ),
+                          ),
+                        ],
+                      ]),
+                    ),
+                ]),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 18, top: 6),
+            child: Squish(
+              child: Material(
+                color: pal.panel,
+                shape: StadiumBorder(side: BorderSide(color: pal.line)),
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: _closeTalk,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.keyboard_outlined, size: 22, color: pal.accent),
+                      const SizedBox(width: 8),
+                      Text('Type instead', style: inter(14, w: FontWeight.w600)),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _orb() {
+    const size = 150.0;
+    final fg = pal.onAccent;
+    Widget inner() {
+      switch (phase) {
+        case 'think':
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            for (var i = 0; i < 3; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4.5),
+                child: Transform.translate(
+                  offset: Offset(0, -9 * (math.sin(pulse.value * 4 * math.pi - i * 0.8) + 1) / 2),
+                  child: Container(width: 13, height: 13, decoration: BoxDecoration(color: fg, shape: BoxShape.circle)),
+                ),
+              ),
+          ]);
+        case 'speak':
+          return Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: [
+            for (var i = 0; i < 5; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3.5),
+                child: Container(width: 7, height: 10 + 36 * (math.sin(pulse.value * 4 * math.pi + i * 1.1) + 1) / 2, decoration: BoxDecoration(color: fg, borderRadius: BorderRadius.circular(4))),
+              ),
+          ]);
+        case 'logged':
+          return Icon(Icons.check_rounded, size: 70, color: fg);
+        default:
+          return Icon(Icons.mic, size: 62, color: fg);
+      }
+    }
+
+    return SizedBox(
+      width: 220,
+      height: 220,
+      child: AnimatedBuilder(
+        animation: pulse,
+        builder: (context, _) => Stack(alignment: Alignment.center, children: [
+          if (phase == 'listen')
+            for (var k = 0; k < 3; k++)
+              () {
+                final t = (pulse.value + k / 3) % 1.0;
+                return Opacity(
+                  opacity: 0.38 * (1 - t),
+                  child: Transform.scale(scale: 1 + 0.46 * t, child: Container(width: size, height: size, decoration: BoxDecoration(color: pal.accent, shape: BoxShape.circle))),
+                );
+              }(),
+          Squish(
+            scale: 0.94,
+            child: GestureDetector(
+              onTap: _orbTap,
+              child: Semantics(
+                button: true,
+                label: phase == 'listen' ? 'Stop listening' : 'Talk',
+                child: Container(
+                  width: size,
+                  height: size,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(center: const Alignment(-0.3, -0.4), radius: 0.95, colors: [Color.lerp(pal.accent, Colors.white, 0.22)!, pal.accent, Color.lerp(pal.accent, Colors.black, 0.25)!], stops: const [0, 0.6, 1]),
+                    boxShadow: [BoxShadow(color: pal.accent.withValues(alpha: 0.38), blurRadius: 36, offset: const Offset(0, 16))],
+                  ),
+                  child: inner(),
+                ),
+              ),
+            ),
+          ),
+        ]),
+      ),
     );
   }
 
@@ -500,12 +875,23 @@ class _TellPageState extends State<_TellPage> {
                 ),
               ),
               const SizedBox(width: 6),
-              IconButton.filled(
-                tooltip: 'Send',
-                style: IconButton.styleFrom(backgroundColor: pal.accent, foregroundColor: pal.onAccent, fixedSize: const Size(46, 46)),
-                onPressed: (busy || (input.text.trim().isEmpty && pending == null)) ? null : _send,
-                icon: const Icon(Icons.arrow_upward),
-              ),
+              if (input.text.trim().isEmpty && pending == null)
+                Squish(
+                  scale: 0.9,
+                  child: IconButton.filled(
+                    tooltip: 'Talk to Savior',
+                    style: IconButton.styleFrom(backgroundColor: pal.accent, foregroundColor: pal.onAccent, fixedSize: const Size(46, 46)),
+                    onPressed: busy ? null : _openTalk,
+                    icon: const Icon(Icons.mic, size: 24),
+                  ),
+                )
+              else
+                IconButton.filled(
+                  tooltip: 'Send',
+                  style: IconButton.styleFrom(backgroundColor: pal.accent, foregroundColor: pal.onAccent, fixedSize: const Size(46, 46)),
+                  onPressed: busy ? null : _send,
+                  icon: const Icon(Icons.arrow_upward),
+                ),
             ]),
           ]),
         ),
