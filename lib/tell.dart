@@ -513,13 +513,15 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
       },
       child: Scaffold(
       backgroundColor: pal.bg,
-      appBar: AppBar(
-        backgroundColor: pal.bg,
-        foregroundColor: pal.text,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        title: Text('Tell Savior', style: osw(21)),
-      ),
+      appBar: talking
+          ? null
+          : AppBar(
+              backgroundColor: pal.bg,
+              foregroundColor: pal.text,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              title: Text('Tell Savior', style: osw(21)),
+            ),
       body: Stack(children: [
         Column(children: [
         Expanded(
