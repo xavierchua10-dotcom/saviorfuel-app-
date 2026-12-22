@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import 'foods.dart';
+import 'ideas.dart';
 import 'meal_sheet.dart';
 import 'store.dart';
 import 'tell.dart';
@@ -58,7 +59,40 @@ class _LogTabState extends State<LogTab> {
           ]),
         );
 
+    // The greeting: what is left today, and one link to ideas (built-in foods, no AI).
+    final name = '${store.appSettings['name'] ?? ''}'.trim();
+    final hour = DateTime.now().hour;
+    final hello = hour < 12 ? 'Good morning' : (hour < 18 ? 'Good afternoon' : (hour < 21 ? 'Good evening' : 'Good night'));
+    final calLeft = goal > 0 ? goal - t.calories : 99999.0;
+    final proteinGoal = g['protein'] ?? 0;
+    final proteinLeft = proteinGoal > 0 ? (proteinGoal - t.protein).clamp(0, 99999).toDouble() : 0.0;
+    final kind = ideaKindNow();
+    final sentence = [
+      if (goal <= 0) '${commas(t.calories)} kcal eaten today.' else if (over) 'You are ${commas(t.calories - goal)} kcal over today.' else '${commas(goal - t.calories)} kcal left today.',
+      if (proteinGoal > 0) (proteinLeft > 20 ? 'Protein is ${proteinLeft.round()} g behind.' : 'Protein is on track.'),
+    ].join(' ');
+
     return ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 24), children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(name.isEmpty ? hello : '$hello, $name', style: osw(28, height: 1.15)),
+          const SizedBox(height: 4),
+          Text(sentence, style: inter(14, color: pal.dim, height: 1.4)),
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => openIdeasSheet(context, kind: kind, calLeft: calLeft.toDouble(), proteinLeft: proteinLeft),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.auto_awesome, size: 16, color: pal.accent),
+                const SizedBox(width: 6),
+                Text('See ideas for ${ideaMealWord(kind)} ›', style: inter(14, color: pal.accent, w: FontWeight.w700)),
+              ]),
+            ),
+          ),
+        ]),
+      ),
       AppCard(
         padding: const EdgeInsets.all(18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
