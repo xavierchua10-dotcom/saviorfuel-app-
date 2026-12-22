@@ -383,7 +383,11 @@ class Cloud extends ChangeNotifier {
   // ---- sign in / out ----
   static String message(Object e) {
     if (e is GoogleSignInException) {
-      return e.code == GoogleSignInExceptionCode.canceled ? '' : 'Google sign-in failed (${e.code.name}). Try again.';
+      final why = (e.description ?? '').trim();
+      final tail = why.isEmpty ? '' : ' $why';
+      return e.code == GoogleSignInExceptionCode.canceled
+          ? 'Google sign-in didn’t finish (cancelled).$tail Try again.'
+          : 'Google sign-in failed (${e.code.name}).$tail Try again.';
     }
     final code = e is FirebaseException ? e.code : '';
     switch (code) {
