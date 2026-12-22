@@ -24,12 +24,24 @@ if 'android.permission.CAMERA' not in s:
     s = s.replace('<application', '''<uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <queries>
         <intent><action android:name="android.speech.RecognitionService"/></intent>
     </queries>
     <application''', 1)
 s = re.sub(r'android:label="[^"]*"', 'android:label="SaviorFuel"', s, count=1)
+# Meal reminders: the receivers that fire scheduled notifications and bring them back after a reboot.
+if 'ScheduledNotificationReceiver' not in s:
+    s = s.replace('</application>', '''    <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>
+        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+    </application>''', 1)
 write(manifest, s)
 
 # Icons.
@@ -53,6 +65,16 @@ if 'signing.keystore' not in s:
     if 'android {\n' not in s:
         sys.exit('build.gradle.kts has no android block')
     s = s.replace('android {\n', block, 1)
+    write(gradle, s)
+
+# flutter_local_notifications needs Java 8+ time APIs on older Android versions.
+s = read(gradle)
+if 'coreLibraryDesugaring' not in s:
+    if 'compileOptions {' in s:
+        s = s.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', 1)
+    else:
+        s = s.replace('android {\n', 'android {\n    compileOptions {\n        isCoreLibraryDesugaringEnabled = true\n    }\n', 1)
+    s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
     write(gradle, s)
 
 # Android lint crashes on the camera plugin's comments (a bug in lint itself),

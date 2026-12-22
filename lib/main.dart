@@ -8,6 +8,7 @@ import 'insights.dart';
 import 'log.dart';
 import 'pro.dart';
 import 'profile.dart';
+import 'reminders.dart';
 import 'scan.dart';
 import 'signin.dart';
 import 'store.dart';
@@ -23,6 +24,7 @@ Future<void> main() async {
   // Neither of these should hold up the first frame.
   cloud.init();
   proPlan.init();
+  initReminders();
   loadBuiltinFoods();
 }
 
@@ -80,11 +82,24 @@ class ShellState extends State<Shell> {
     _life = AppLifecycleListener(onResume: () {
       store.touch();
       cloud.flush();
+      rescheduleReminders();
     });
+    // A meal reminder was tapped: open "Add meal" for that meal.
+    pendingAdd.addListener(_openPending);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openPending());
+  }
+
+  void _openPending() {
+    final c = pendingAdd.value;
+    if (c == null || !mounted) return;
+    pendingAdd.value = null;
+    go(0);
+    openAddSheet(context, category: c.isEmpty ? null : c);
   }
 
   @override
   void dispose() {
+    pendingAdd.removeListener(_openPending);
     _life.dispose();
     super.dispose();
   }

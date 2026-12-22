@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'pro.dart';
+import 'reminders.dart';
 import 'share_cards.dart';
 import 'signin.dart';
 import 'store.dart';
@@ -656,6 +657,63 @@ class _ProfileTabState extends State<ProfileTab> {
     ];
   }
 
+  // ---- Meal reminders: a switch and a time for breakfast, lunch and dinner.
+
+  Widget _remindRow(ReminderMeal m) {
+    final on = reminderOn(m.id);
+    final min = reminderMinutes(m);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(children: [
+        Row(children: [
+          Expanded(child: Text(m.label, style: inter(15, w: FontWeight.w600))),
+          Switch(
+            value: on,
+            onChanged: (v) async {
+              if (v && !await askNotificationPermission()) {
+                toast('Allow notifications for SaviorFuel in Android settings');
+                return;
+              }
+              setReminder(m.id, on: v);
+            },
+          ),
+        ]),
+        if (on)
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            IconButton(
+              tooltip: 'Earlier by 30 minutes',
+              onPressed: min > m.lo ? () => setReminder(m.id, min: min - 30) : null,
+              icon: const Icon(Icons.remove),
+            ),
+            Text(fmtMinutes(min), style: osw(24)),
+            IconButton(
+              tooltip: 'Later by 30 minutes',
+              onPressed: min < m.hi ? () => setReminder(m.id, min: min + 30) : null,
+              icon: const Icon(Icons.add),
+            ),
+          ]),
+      ]),
+    );
+  }
+
+  List<Widget> _remind() => [
+        Text('A nudge at meal time to log your food. Skipped if you already logged that meal.', style: inter(12, color: pal.dim)),
+        const SizedBox(height: 8),
+        for (final m in reminderMeals) _remindRow(m),
+        const SizedBox(height: 10),
+        OutlinedButton(
+          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+          onPressed: () async {
+            if (!await askNotificationPermission()) {
+              toast('Allow notifications for SaviorFuel in Android settings');
+              return;
+            }
+            await sendTestReminder();
+          },
+          child: Text('Send a test reminder', style: inter(14, color: pal.accent, w: FontWeight.w700)),
+        ),
+      ];
+
   /// Pro: every meal as one spreadsheet row.
   Future<void> _exportCsv() async {
     if (!proPlan.isPro) {
@@ -747,12 +805,13 @@ class _ProfileTabState extends State<ProfileTab> {
     return s['appLight'] == 'warm' ? 'Warm light' : (s['appLight'] == 'clean' ? 'Clean light' : 'Light green');
   }
 
-  static const _titles = {'plan': 'My plan', 'look': 'Look', 'data': 'Your data', 'help': 'Help'};
+  static const _titles = {'plan': 'My plan', 'look': 'Look', 'data': 'Your data', 'help': 'Help', 'remind': 'Meal reminders'};
 
   Widget _page(String section) {
     if (section == 'plan') return _planPage();
     final body = switch (section) {
       'look' => _look(),
+      'remind' => _remind(),
       'data' => [
           ..._data(),
           const SizedBox(height: 16),
@@ -907,6 +966,21 @@ class _ProfileTabState extends State<ProfileTab> {
             Icon(Icons.chevron_right, color: pal.dim),
           ]),
         ),
+      ),
+      SoftCard(
+        padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+        onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const ProfileTab(section: 'remind'))),
+        child: Row(children: [
+          Icon(Icons.notifications_outlined, color: pal.accent, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Meal reminders', style: osw(18)),
+              Text(reminderSummary(), style: inter(13, color: pal.dim)),
+            ]),
+          ),
+          Icon(Icons.chevron_right, color: pal.dim),
+        ]),
       ),
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [tile(0), const SizedBox(width: 12), tile(1)]),
       const SizedBox(height: 12),
