@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'foods.dart';
 import 'profile.dart';
 import 'share_cards.dart';
+import 'pro.dart';
 import 'store.dart';
 import 'ui.dart';
 
@@ -136,7 +137,23 @@ class _InsightsTabState extends State<InsightsTab> {
       );
 
   /// Calories a day: the last 7 or 30 days, with the goal line and where the calories came from.
-  Widget _caloriesCard() {
+  Widget _caloriesCard() => ListenableBuilder(listenable: proPlan, builder: (_, __) => _caloriesBody());
+
+  Widget _caloriesBody() {
+    // The month view is part of Pro: free people see this week, and a lock where the month would be.
+    if (month && !proPlan.isPro) {
+      return SoftCard(
+        padding: const EdgeInsets.all(18),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: Text('Calories a day', style: osw(18))),
+            Seg(options: const {'w': 'WEEK', 'm': 'MONTH'}, value: 'm', onChanged: (v) => setState(() => month = v == 'm')),
+          ]),
+          const SizedBox(height: 14),
+          lockedTrend(context, height: 160),
+        ]),
+      );
+    }
     final goal = store.goals['calories']!.toDouble();
     final n = month ? 30 : 7;
     final days = [

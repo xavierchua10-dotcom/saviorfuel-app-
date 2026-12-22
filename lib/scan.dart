@@ -14,21 +14,10 @@ import 'package:image_picker/image_picker.dart';
 
 import 'foods.dart';
 import 'meal_sheet.dart';
+import 'pro.dart';
 import 'search.dart';
 import 'store.dart';
 import 'ui.dart';
-
-// ---- "N free scans left" (the Worker counts per UTC day) ----
-String _utcDay() => DateTime.now().toUtc().toIso8601String().substring(0, 10);
-int? aiLeft() {
-  final v = store.appSettings['aiLeft'];
-  return (v is Map && v['day'] == _utcDay() && v['n'] is num) ? (v['n'] as num).toInt() : null;
-}
-
-void setAiLeft(int n) {
-  store.appSettings['aiLeft'] = {'day': _utcDay(), 'n': n};
-  store.save(sync: false);
-}
 
 /// One-time "send to Google's Gemini?" question, shared by every AI entry point.
 Future<bool> ensureAiConsent(BuildContext context) async {
@@ -50,16 +39,16 @@ Future<bool> ensureAiConsent(BuildContext context) async {
 Future<({Map? data, String? error})> aiRequest(Map<String, dynamic> body) async {
   try {
     final res = await http
-        .post(Uri.parse(workerUrl), headers: {'Content-Type': 'application/json', 'Origin': workerOrigin}, body: jsonEncode(body))
+        .post(Uri.parse(workerUrl), headers: await proPlan.headers(), body: jsonEncode(body))
         .timeout(const Duration(seconds: 25));
     Map data = {};
     try {
       data = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
     } catch (_) {}
-    if (res.statusCode == 200 && data['remainingToday'] is num) setAiLeft((data['remainingToday'] as num).toInt());
+    if (res.statusCode == 200) proPlan.apply(data);
     if (res.statusCode != 200) {
-      if (data['code'] == 'ip_limit') setAiLeft(0);
       final code = '${data['code'] ?? ''}';
+      proPlan.onError(code);
       return (data: null, error: '${data['error'] ?? 'Request failed (${res.statusCode})'}${code.startsWith('upstream_') ? '\nCode: $code' : ''}');
     }
     return (data: data, error: null);
@@ -74,7 +63,8 @@ Future<void> openAddSheet(BuildContext context, {String? category, String? day})
   AddTarget.category = category;
   AddTarget.day = day;
   final target = day == null ? categoryLabel(AddTarget.categoryNow) : formatDateLabel(day);
-  final left = aiLeft();
+  unawaited(proPlan.refresh());
+  final left = proPlan.scanLeft;
 
   var favs = <Food>[];
   final recent = <Meal>[];
@@ -151,6 +141,14 @@ Future<void> openAddSheet(BuildContext context, {String? category, String? day})
 
 /// Opens the camera. Returns true when something was logged.
 Future<bool> openScanner(BuildContext context, {required bool photo}) async {
+  if (photo) {
+    // Out of free scans? Say so (with the way forward) instead of opening a camera that cannot scan.
+    await proPlan.ensureFresh();
+    if (proPlan.scanLeft == 0) {
+      if (context.mounted) await showUsedUp(context, chat: false);
+      return false;
+    }
+  }
   final before = store.meals.length;
   final result = await Navigator.push<Object>(context, MaterialPageRoute(builder: (_) => _ScannerPage(photoMode: photo)));
   if (!context.mounted) return false;
@@ -351,16 +349,16 @@ class _ScannerPageState extends State<_ScannerPage> with WidgetsBindingObserver 
       final pics = await compute(prepareAiPhoto, bytes);
       final res = await http
           .post(Uri.parse(workerUrl),
-              headers: {'Content-Type': 'application/json', 'Origin': workerOrigin},
+              headers: await proPlan.headers(),
               body: jsonEncode({'image': base64Encode(pics['send']!), 'mime': 'image/jpeg'}))
           .timeout(const Duration(seconds: 25));
       Map data = {};
       try {
         data = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
       } catch (_) {}
-      if (res.statusCode == 200 && data['remainingToday'] is num) setAiLeft((data['remainingToday'] as num).toInt());
+      if (res.statusCode == 200) proPlan.apply(data);
       if (res.statusCode != 200) {
-        if (data['code'] == 'ip_limit') setAiLeft(0);
+        proPlan.onError('${data['code'] ?? ''}');
         // The Worker says why Google refused; show it so the cause can be found.
         final code = '${data['code'] ?? ''}';
         return _fail('${data['error'] ?? 'Scan failed (${res.statusCode})'}${code.startsWith('upstream_') ? '\nCode: $code' : ''}');

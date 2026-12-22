@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'pro.dart';
 import 'share_cards.dart';
 import 'signin.dart';
 import 'store.dart';
@@ -655,6 +656,27 @@ class _ProfileTabState extends State<ProfileTab> {
     ];
   }
 
+  /// Pro: every meal as one spreadsheet row.
+  Future<void> _exportCsv() async {
+    if (!proPlan.isPro) {
+      await openProPage(context);
+      return;
+    }
+    try {
+      String n(num v) => v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(1);
+      // quotes doubled, and a leading = + - @ made harmless so a spreadsheet never runs a food name as a formula
+      String q(String t) => '"${(RegExp(r'^[=+\-@]').hasMatch(t) ? "'$t" : t).replaceAll('"', '""')}"';
+      final out = StringBuffer('date,time,meal,food,calories,protein_g,carbs_g,fat_g,fiber_g,sugar_g,sodium_mg\n');
+      for (final m in [...store.meals]..sort((a, b) => a.loggedAt - b.loggedAt)) {
+        out.writeln([dateKey(m.loggedAt), formatTime(m.loggedAt), q(categoryLabel(m.category)), q(m.name), n(m.calories), n(m.protein), n(m.carbs), n(m.fat), n(m.fiber), n(m.sugar), n(m.sodium)].join(','));
+      }
+      await SharePlus.instance.share(ShareParams(files: [XFile.fromData(utf8.encode(out.toString()), mimeType: 'text/csv')], fileNameOverrides: ['saviorfuel-log-${todayKey()}.csv']));
+    } catch (e) {
+      debugPrint('SaviorFuel csv: $e');
+      toast('Could not export the CSV');
+    }
+  }
+
   Future<void> _export() async {
     try {
       final bytes = utf8.encode(store.exportJson());
@@ -691,6 +713,7 @@ class _ProfileTabState extends State<ProfileTab> {
 
   List<Widget> _data() => [
         _row('Export backup', 'Save a JSON file of your log', action: 'Export', onTap: _export),
+        _row('Export CSV', 'A spreadsheet of your log (Pro)', action: 'Export', onTap: _exportCsv),
         _row('Import backup', 'Restore from a JSON file, also from the web app', action: 'Import', onTap: _import),
         _row('Safety copies', backups.isEmpty ? 'None yet — one is saved each day' : '${backups.length} saved on this phone · latest ${_when(backups.first['ts'] as int)}',
             action: backups.isEmpty ? null : (backupsOpen ? 'Hide' : 'View'), onTap: () => setState(() => backupsOpen = !backupsOpen)),
@@ -864,6 +887,24 @@ class _ProfileTabState extends State<ProfileTab> {
                     onPressed: () => openSignIn(context),
                     child: Text('Sign in', style: inter(14, w: FontWeight.w700, color: pal.onAccent)),
                   ),
+          ]),
+        ),
+      ),
+      ListenableBuilder(
+        listenable: proPlan,
+        builder: (context, _) => SoftCard(
+          padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+          onTap: () => openProPage(context),
+          child: Row(children: [
+            Icon(Icons.auto_awesome, color: pal.accent, size: 22),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('SaviorFuel Pro', style: osw(18)),
+                Text(proPlan.isDev ? 'Developer · Pro forever' : (proPlan.isPro ? 'You are Pro' : 'More scans and Savior chat'), style: inter(13, color: pal.dim)),
+              ]),
+            ),
+            Icon(Icons.chevron_right, color: pal.dim),
           ]),
         ),
       ),

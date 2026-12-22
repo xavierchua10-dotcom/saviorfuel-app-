@@ -12,6 +12,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 import 'log.dart';
 import 'meal_sheet.dart';
+import 'pro.dart';
 import 'scan.dart';
 import 'store.dart';
 import 'ui.dart';
@@ -19,6 +20,17 @@ import 'ui.dart';
 Future<void> openTellSavior(BuildContext context) async {
   AddTarget.category = null;
   AddTarget.day = null;
+  // Savior chat is part of Pro: everyone else sees the locked page (and can unlock from it).
+  await proPlan.ensureFresh();
+  if (!context.mounted) return;
+  if (!proPlan.isPro) {
+    await openLockedChat(context);
+    if (!context.mounted || !proPlan.isPro) return;
+  }
+  if (proPlan.chatLeft == 0) {
+    await showUsedUp(context, chat: true);
+    return;
+  }
   await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => const _TellPage()));
 }
 
@@ -566,6 +578,15 @@ class _TellPageState extends State<_TellPage> with SingleTickerProviderStateMixi
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         title: Text('Tell Savior', style: osw(21)),
+        actions: [
+          ListenableBuilder(
+            listenable: proPlan,
+            builder: (_, __) {
+              final n = proPlan.chatLeft;
+              return n == null || n <= 0 ? const SizedBox.shrink() : Padding(padding: const EdgeInsets.only(right: 16), child: Center(child: LeftPill(n, low: n <= 6)));
+            },
+          ),
+        ],
       ),
       body: Column(children: [
         Expanded(

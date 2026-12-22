@@ -6,6 +6,7 @@ import 'foods.dart';
 import 'history.dart';
 import 'insights.dart';
 import 'log.dart';
+import 'pro.dart';
 import 'profile.dart';
 import 'scan.dart';
 import 'signin.dart';
@@ -21,6 +22,7 @@ Future<void> main() async {
   runApp(const SaviorFuelApp());
   // Neither of these should hold up the first frame.
   cloud.init();
+  proPlan.init();
   loadBuiltinFoods();
 }
 

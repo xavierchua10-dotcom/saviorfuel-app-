@@ -36,7 +36,7 @@ String _hash(dynamic v) {
 
 String _mealHash(Meal m) => _hash(m.toJson(withPhoto: false));
 
-const _deviceOnly = ['aiScanConsent', 'aiLeft'];
+const _deviceOnly = ['aiScanConsent', 'aiLeft', 'pro'];
 
 Map<String, dynamic> _settingsOut() => {
       'goals': store.goals,
