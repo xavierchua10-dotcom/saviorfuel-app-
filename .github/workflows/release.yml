@@ -1,0 +1,80 @@
+name: Build Play Store release (AAB)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  aab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    steps:
+      - name: Check the signing secrets
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::A signing secret is missing. Add KEYSTORE_B64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: gradle-
+      - name: Create the Android project
+        run: |
+          tool/ci.sh create flutter create --platforms=android --org com.savior --project-name saviorfuel .
+          tool/ci.sh prepare python3 tool/prepare_android.py
+          tool/ci.sh pubget flutter pub get
+      - name: Sign with the upload key
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > android/app/upload.keystore
+          keytool -list -v -keystore android/app/upload.keystore -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" 2>&1 | grep -E "Alias name|SHA1:|keytool error|password was incorrect|Exception" | head -10
+          python3 - <<'PY'
+          f = 'android/app/build.gradle.kts'
+          s = open(f).read()
+          block = """android {
+              signingConfigs {
+                  create("release") {
+                      storeFile = file("upload.keystore")
+                      storePassword = System.getenv("KEYSTORE_PASSWORD")
+                      keyAlias = System.getenv("KEY_ALIAS")
+                      keyPassword = System.getenv("KEY_PASSWORD")
+                  }
+              }
+          """
+          s = s.replace('android {\n', block, 1)
+          if 'signingConfigs.getByName("debug")' not in s:
+              raise SystemExit('release block not found')
+          s = s.replace('signingConfigs.getByName("debug")', 'signingConfigs.getByName("release")')
+          open(f, 'w').write(s)
+          PY
+      - name: Build the Play Store bundle
+        run: |
+          tool/ci.sh bundle flutter build appbundle --release --build-number=$((1000 + ${{ github.run_number }}))
+          cp build/app/outputs/bundle/release/app-release.aab SaviorFuel.aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaviorFuel-aab
+          path: SaviorFuel.aab
+      - name: Publish the download
+        run: |
+          gh release create "play-${{ github.run_number }}" SaviorFuel.aab --title "SaviorFuel Play bundle ${{ github.run_number }}" --notes "Upload this .aab to Play Console."
