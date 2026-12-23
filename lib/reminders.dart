@@ -143,10 +143,3 @@ Future<void> rescheduleReminders() async {
     debugPrint('reminders schedule failed: $e');
   }
 }
-
-/// Shows one reminder right now, so you can see what it looks like.
-Future<void> sendTestReminder() async {
-  if (!_ready) return;
-  final id = suggestCategoryForNow();
-  await _plugin.show(1, '${categoryLabel(id)} time', 'Tap to log what you ate.', _details, payload: id);
-}

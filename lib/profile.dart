@@ -696,23 +696,37 @@ class _ProfileTabState extends State<ProfileTab> {
     );
   }
 
-  List<Widget> _remind() => [
-        Text('A nudge at meal time to log your food. Skipped if you already logged that meal.', style: inter(12, color: pal.dim)),
-        const SizedBox(height: 8),
-        for (final m in reminderMeals) _remindRow(m),
-        const SizedBox(height: 10),
-        OutlinedButton(
-          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
-          onPressed: () async {
-            if (!await askNotificationPermission()) {
-              toast('Allow notifications for SaviorFuel in Android settings');
-              return;
-            }
-            await sendTestReminder();
-          },
-          child: Text('Send a test reminder', style: inter(14, color: pal.accent, w: FontWeight.w700)),
-        ),
-      ];
+  List<Widget> _remind() {
+    final anyOn = reminderMeals.any((m) => reminderOn(m.id));
+    return [
+      Text('A nudge at meal time to log your food. Skipped if you already logged that meal.', style: inter(12, color: pal.dim)),
+      const SizedBox(height: 10),
+      SoftCard(
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('All meals', style: osw(18)),
+              Text('Breakfast, lunch and dinner', style: inter(12.5, color: pal.dim)),
+            ]),
+          ),
+          Switch(
+            value: anyOn,
+            onChanged: (v) async {
+              if (v && !await askNotificationPermission()) {
+                toast('Allow notifications for SaviorFuel in Android settings');
+                return;
+              }
+              for (final m in reminderMeals) {
+                setReminder(m.id, on: v);
+              }
+            },
+          ),
+        ]),
+      ),
+      const SizedBox(height: 4),
+      for (final m in reminderMeals) _remindRow(m),
+    ];
+  }
 
   /// Pro: every meal as one spreadsheet row.
   Future<void> _exportCsv() async {
