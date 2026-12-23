@@ -2,6 +2,7 @@
 // Sign-in, account screen and the first-run setup.
 import 'package:flutter/material.dart';
 
+import 'reminders.dart';
 import 'store.dart';
 import 'sync.dart';
 import 'ui.dart';
@@ -293,6 +294,17 @@ class _WelcomeState extends State<WelcomeScreen> {
     if (apply && p != null) toast('Daily target set: ${p.calories} kcal');
   }
 
+  Future<void> _remindersOn() async {
+    if (await askNotificationPermission()) {
+      for (final m in reminderMeals) {
+        setReminder(m.id, on: true);
+      }
+    } else {
+      toast('Allow notifications for SaviorFuel in Android settings to get reminders');
+    }
+    _done(true);
+  }
+
   void _unit(bool toImperial) {
     if (toImperial == imperial) return;
     final h = double.tryParse(height.text), w = double.tryParse(weight.text);
@@ -374,7 +386,7 @@ class _WelcomeState extends State<WelcomeScreen> {
           next('See my plan', () => go(3)),
           skip('Skip for now', () => _done(false)),
         ]);
-      default:
+      case 3:
         final p = plan!;
         Widget tile(String l, int v, Color c) => Expanded(
               child: AppCard(
@@ -396,8 +408,22 @@ class _WelcomeState extends State<WelcomeScreen> {
                   : 'An estimate to start from. Adjust any number later in Settings.',
               textAlign: TextAlign.center,
               style: inter(13, color: pal.dim, height: 1.4)),
-          next('Start logging', () => _done(true)),
+          next('Next', () => go(4)),
           skip('Back', () => go(2)),
+        ]);
+      default:
+        body.addAll([
+          title('Meal reminders', 'A nudge at meal time to log your food. Change the times any time in Profile.'),
+          for (final m in reminderMeals)
+            AppCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(children: [
+                Expanded(child: Text(m.label, style: osw(17))),
+                Text(fmtMinutes(m.defMin), style: inter(15, color: pal.dim, w: FontWeight.w600)),
+              ]),
+            ),
+          next('Turn on', _remindersOn),
+          skip('Not now', () => _done(true)),
         ]);
     }
 
@@ -408,7 +434,7 @@ class _WelcomeState extends State<WelcomeScreen> {
       },
       child: _page([
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          for (var i = 0; i < 4; i++)
+          for (var i = 0; i < 5; i++)
             Container(
               margin: const EdgeInsets.symmetric(horizontal: 3),
               width: i == step ? 22 : 8,
