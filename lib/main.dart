@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'fit_scale.dart';
 import 'foods.dart';
 import 'history.dart';
 import 'insights.dart';
@@ -54,7 +55,7 @@ class SaviorFuelApp extends StatelessWidget {
           builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
             value: (p.light ? SystemUiOverlayStyle.dark : SystemUiOverlayStyle.light)
                 .copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: p.bg, systemNavigationBarIconBrightness: p.light ? Brightness.dark : Brightness.light),
-            child: child!,
+            child: FitScale(child: child ?? const SizedBox.shrink()),
           ),
           home: store.appSettings['welcomed'] == true || store.meals.isNotEmpty ? const Shell() : const WelcomeScreen(),
         );
