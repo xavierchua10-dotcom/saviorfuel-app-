@@ -10,8 +10,8 @@ import 'package:http/http.dart' as http;
 import 'store.dart';
 import 'ui.dart';
 
-/// The SaviorFuel Cloudflare Worker keeps the USDA and Gemini keys private.
-const workerUrl = 'https://saviorfuel-ai.xavierchua10.workers.dev';
+/// The SaviorFuel server (Firebase Functions) keeps the Gemini and Play keys private.
+const workerUrl = 'https://asia-southeast1-saviorfuel-64e86.cloudfunctions.net/api';
 
 /// The Worker only answers requests from SaviorFuel's own site, so the app says who it is.
 const workerOrigin = 'https://xavierchua10-dotcom.github.io';
